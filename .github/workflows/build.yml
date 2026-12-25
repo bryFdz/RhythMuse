@@ -1,0 +1,34 @@
+name: Compile IPA
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Descomprimir proyecto
+        run: if [ -f RhythMuse.zip ]; then unzip -o RhythMuse.zip; fi
+      - name: Generar proyecto Xcode
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Compilar sin firma
+        run: |
+          set -o pipefail
+          xcodebuild -project RhythMuse.xcodeproj -scheme RhythMuse -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+      - name: Mostrar errores
+        if: failure()
+        run: grep "error:" build.log | sort -u >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Empaquetar IPA
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/RhythMuse.app Payload/
+          zip -qr RhythMuse.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RhythMuse-ipa
+          path: RhythMuse.ipa
