@@ -1,14 +1,13 @@
 name: Compile IPA
 on:
   push:
+  pull_request:
   workflow_dispatch:
 jobs:
   ipa:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - name: Descomprimir proyecto
-        run: if [ -f RhythMuse.zip ]; then unzip -o RhythMuse.zip; fi
+      - uses: actions/checkout@v5
       - name: Generar proyecto Xcode
         run: |
           brew install xcodegen
@@ -28,7 +27,7 @@ jobs:
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/RhythMuse.app Payload/
           zip -qr RhythMuse.ipa Payload
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: RhythMuse-ipa
           path: RhythMuse.ipa
