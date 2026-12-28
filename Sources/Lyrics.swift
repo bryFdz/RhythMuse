@@ -105,7 +105,7 @@ enum LRCLib {
         if artist != "Artista desconocido" { query.append(URLQueryItem(name: "artist_name", value: artist)) }
         components.queryItems = query
         var request = URLRequest(url: components.url!)
-        request.setValue("RhythMuse/2.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("RhythMuse/2.1", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 30
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
@@ -132,15 +132,15 @@ struct LyricsView: View {
 
     private var empty: some View {
         VStack(spacing: 14) {
-            Text("Sin letra").font(.inter(24, .bold))
+            Text(tr("Sin letra")).font(.inter(24, .bold))
             if searching { ProgressView() }
             if !message.isEmpty {
                 Text(message).font(.inter(14)).foregroundStyle(Theme.dim).multilineTextAlignment(.center)
             }
-            Button { search() } label: { Text("Buscar en LRCLIB (usa internet)") }
+            Button { search() } label: { Text(tr("Buscar en LRCLIB (usa internet)")) }
                 .buttonStyle(PillStyle())
                 .disabled(searching)
-            Button { picking = true } label: { Text("Elegir archivo .lrc") }
+            Button { picking = true } label: { Text(tr("Elegir archivo .lrc")) }
                 .buttonStyle(PillStyle(filled: false))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -161,10 +161,10 @@ struct LyricsView: View {
                 if let text = try await LRCLib.fetch(title: track.title, artist: track.artist, duration: track.duration) {
                     library.saveLyrics(text, for: track)
                 } else {
-                    message = "No se encontró. Revisa el título y el artista del archivo."
+                    message = tr("No se encontró. Revisa el título y el artista del archivo.")
                 }
             } catch {
-                message = "No se pudo conectar: \(error.localizedDescription)"
+                message = tr("No se pudo conectar") + ": " + error.localizedDescription
             }
             searching = false
         }

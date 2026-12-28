@@ -1,5 +1,9 @@
 import SwiftUI
 
+func shownName(_ value: String) -> String {
+    ["Artista desconocido", "Álbum desconocido", "Sin género"].contains(value) ? tr(value) : value
+}
+
 enum Theme {
     static let background = Color.black
     static let card = Color(white: 0.11)

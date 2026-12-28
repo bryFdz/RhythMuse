@@ -64,13 +64,14 @@ final class Library: ObservableObject {
     @Published private(set) var revision = 0      // cambia cuando cambia una letra o portada
 
     private var byID: [String: Track] = [:]
+    private var rawByID: [String: Track] = [:]     // etiquetas tal como vienen en el archivo
     private var rescanRequested = false
     private let imageCache = NSCache<NSString, UIImage>()
     private var withoutArt: Set<String> = []
     private var palettes: [String: Palette] = [:]
     private let fm = FileManager.default
     private static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "flac", "wav", "aif", "aiff", "caf"]
-    private static let schema = 2
+    private static let schema = 3
 
     let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     private let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -80,8 +81,9 @@ final class Library: ObservableObject {
     init() {
         try? fm.createDirectory(at: support, withIntermediateDirectories: true)
         try? fm.createDirectory(at: artDir, withIntermediateDirectories: true)
-        if let saved: [Track] = load("library.json") { setTracks(saved) }
+        try? fm.createDirectory(at: customDir, withIntermediateDirectories: true)
         if let saved: UserData = load("userdata.json") { data = saved }
+        if let saved: [Track] = load("library.json") { setTracks(saved) }
     }
 
     // MARK: Consultas
@@ -119,7 +121,8 @@ final class Library: ObservableObject {
         let key = ((small ? "s:" : "f:") + id) as NSString
         if let cached = imageCache.object(forKey: key) { return cached }
         if withoutArt.contains(id) { return nil }
-        guard var image = UIImage(contentsOfFile: artURL(id).path) else {
+        guard var image = UIImage(contentsOfFile: customURL(id).path)
+                ?? UIImage(contentsOfFile: artURL(id).path) else {
             withoutArt.insert(id)
             return nil
         }
@@ -143,9 +146,52 @@ final class Library: ObservableObject {
         return image.preparingThumbnail(of: size) ?? image
     }
 
-    private func artURL(_ id: String) -> URL {
-        let hash = SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
-        return artDir.appendingPathComponent(hash + ".jpg")
+    private var customDir: URL { support.appendingPathComponent("covers") }
+
+    private func fileName(_ id: String) -> String {
+        SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined() + ".jpg"
+    }
+
+    private func artURL(_ id: String) -> URL { artDir.appendingPathComponent(fileName(id)) }
+    private func customURL(_ id: String) -> URL { customDir.appendingPathComponent(fileName(id)) }
+
+    func hasCustomCover(_ id: String) -> Bool { fm.fileExists(atPath: customURL(id).path) }
+
+    // Las portadas elegidas a mano no van en la caché: el sistema no las borra.
+    @discardableResult
+    func setCover(_ bytes: Data, for id: String) -> Bool {
+        guard let image = UIImage(data: bytes),
+              let jpeg = resized(image, maximum: 1200).jpegData(compressionQuality: 0.85),
+              (try? jpeg.write(to: customURL(id), options: .atomic)) != nil else { return false }
+        forgetImages()
+        revision += 1
+        return true
+    }
+
+    func removeCover(for id: String) {
+        try? fm.removeItem(at: customURL(id))
+        forgetImages()
+        revision += 1
+    }
+
+    // MARK: Edición de datos
+
+    func rawTrack(_ id: String) -> Track? { rawByID[id] }
+
+    func saveEdit(_ id: String, title: String, artist: String, album: String, genre: String) {
+        guard let raw = rawByID[id] else { return }
+        func changed(_ value: String, from original: String) -> String? {
+            let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return clean.isEmpty || clean == original ? nil : clean
+        }
+        let edit = TrackEdit(title: changed(title, from: raw.title),
+                             artist: changed(artist, from: raw.artist),
+                             album: changed(album, from: raw.album),
+                             genre: changed(genre, from: raw.genre ?? ""))
+        let empty = edit.title == nil && edit.artist == nil && edit.album == nil && edit.genre == nil
+        data.edits[id] = empty ? nil : edit
+        publishTracks()
+        saveUserData()
     }
 
     private func forgetImages() {
@@ -166,11 +212,11 @@ final class Library: ObservableObject {
             var found: [Track] = []
             for url in audioFiles(in: documents) {
                 let id = relativePath(url)
-                if !forceRead, let known = byID[id] {
+                if !forceRead, let known = rawByID[id] {
                     found.append(known)
                 } else {
                     var track = await read(url, id: id)
-                    if let old = byID[id] { track.added = old.added }
+                    if let old = rawByID[id] { track.added = old.added }
                     found.append(track)
                 }
             }
@@ -179,7 +225,7 @@ final class Library: ObservableObject {
             forceRead = false
         } while rescanRequested
         UserDefaults.standard.set(Library.schema, forKey: "schema")
-        save(tracks, "library.json")
+        saveLibrary()
     }
 
     func importFiles(_ urls: [URL]) async {
@@ -273,24 +319,69 @@ final class Library: ObservableObject {
                   let value = try? await item.load(.stringValue), !value.isEmpty else { continue }
             track.genre = value
         }
+        await readQuality(asset, into: &track)
         return track
     }
 
-    private func setTracks(_ list: [Track]) {
-        tracks = list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-        byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    private func readQuality(_ asset: AVURLAsset, into track: inout Track) async {
+        guard let audio = (try? await asset.loadTracks(withMediaType: .audio))?.first else { return }
+        if let rate = try? await audio.load(.estimatedDataRate), rate > 0 {
+            track.bitrate = Int((Double(rate) / 1000).rounded())
+        }
+        guard let description = (try? await audio.load(.formatDescriptions))?.first,
+              let info = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee else { return }
+        if info.mSampleRate > 0 { track.sampleRate = info.mSampleRate }
+        let ext = (track.id as NSString).pathExtension.lowercased()
+        switch info.mFormatID {
+        case kAudioFormatMPEGLayer3: track.codec = "MP3"
+        case kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2: track.codec = "AAC"
+        case kAudioFormatFLAC: track.codec = "FLAC"
+        case kAudioFormatAppleLossless: track.codec = "ALAC"
+        case kAudioFormatLinearPCM:
+            track.codec = ext == "wav" ? "WAV" : (ext == "aif" || ext == "aiff" ? "AIFF" : "PCM")
+            if info.mBitsPerChannel > 0 { track.bitDepth = Int(info.mBitsPerChannel) }
+        default: break
+        }
+        // En FLAC y ALAC la profundidad de bits viene indicada en las banderas.
+        if info.mFormatID == kAudioFormatFLAC || info.mFormatID == kAudioFormatAppleLossless {
+            let depths: [AudioFormatFlags: Int] = [1: 16, 2: 20, 3: 24, 4: 32]
+            track.bitDepth = depths[info.mFormatFlags]
+        }
     }
+
+    private func setTracks(_ list: [Track]) {
+        rawByID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        publishTracks()
+    }
+
+    private func publishTracks() {
+        let list = rawByID.values.map { raw -> Track in
+            guard let edit = data.edits[raw.id] else { return raw }
+            var track = raw
+            if let title = edit.title { track.title = title }
+            if let artist = edit.artist { track.artist = artist }
+            if let album = edit.album { track.album = album }
+            if let genre = edit.genre { track.genre = genre }
+            return track
+        }
+        byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        tracks = list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    private func saveLibrary() { save(Array(rawByID.values), "library.json") }
 
     func delete(_ track: Track) {
         try? fm.removeItem(at: url(for: track))
         try? fm.removeItem(at: artURL(track.id))
+        try? fm.removeItem(at: customURL(track.id))
+        data.edits[track.id] = nil
         forgetImages()
-        setTracks(tracks.filter { $0.id != track.id })
+        setTracks(rawByID.values.filter { $0.id != track.id })
         data.favorites.remove(track.id)
         data.history.removeAll { $0 == track.id }
         data.playCounts[track.id] = nil
         for i in data.playlists.indices { data.playlists[i].trackIDs.removeAll { $0 == track.id } }
-        save(tracks, "library.json")
+        saveLibrary()
         saveUserData()
     }
 
@@ -371,6 +462,61 @@ final class Library: ObservableObject {
         try? fm.createDirectory(at: artDir, withIntermediateDirectories: true)
         forgetImages()
         await scan(force: true)
+    }
+
+    // MARK: Respaldo
+
+    func makeBackup() -> Data? {
+        var backup = Backup(data: data)
+        for track in tracks {
+            if let cover = try? Data(contentsOf: customURL(track.id)) { backup.covers[track.id] = cover }
+            if let text = try? String(contentsOf: lyricsURL(for: track), encoding: .utf8) { backup.lyrics[track.id] = text }
+        }
+        return try? JSONEncoder().encode(backup)
+    }
+
+    // Combina el respaldo con lo que ya hay; no borra favoritos, listas ni letras.
+    func restore(_ bytes: Data) -> Bool {
+        guard let backup = try? JSONDecoder().decode(Backup.self, from: bytes) else { return false }
+        // Si una canción cambió de carpeta, se busca por el nombre del archivo.
+        let byName = Dictionary(grouping: rawByID.keys) { ($0 as NSString).lastPathComponent }
+        func match(_ id: String) -> String {
+            if rawByID[id] != nil { return id }
+            let same = byName[(id as NSString).lastPathComponent] ?? []
+            return same.count == 1 ? same[0] : id
+        }
+        var merged = data
+        merged.favorites.formUnion(backup.data.favorites.map(match))
+        for var list in backup.data.playlists {
+            list.trackIDs = list.trackIDs.map(match)
+            if let i = merged.playlists.firstIndex(where: { $0.id == list.id }) {
+                let extra = list.trackIDs.filter { !merged.playlists[i].trackIDs.contains($0) }
+                merged.playlists[i].trackIDs += extra
+            } else {
+                merged.playlists.append(list)
+            }
+        }
+        for id in backup.data.history.map(match) where !merged.history.contains(id) { merged.history.append(id) }
+        merged.history = Array(merged.history.prefix(100))
+        for (id, count) in backup.data.playCounts {
+            let key = match(id)
+            merged.playCounts[key] = max(merged.playCounts[key] ?? 0, count)
+        }
+        for (id, edit) in backup.data.edits where merged.edits[match(id)] == nil { merged.edits[match(id)] = edit }
+        data = merged
+        for (id, cover) in backup.covers where !hasCustomCover(match(id)) {
+            try? cover.write(to: customURL(match(id)), options: .atomic)
+        }
+        for (id, text) in backup.lyrics {
+            guard let track = byID[match(id)] else { continue }
+            let target = lyricsURL(for: track)
+            if !fm.fileExists(atPath: target.path) { try? text.write(to: target, atomically: true, encoding: .utf8) }
+        }
+        publishTracks()
+        forgetImages()
+        revision += 1
+        saveUserData()
+        return true
     }
 
     // MARK: Persistencia

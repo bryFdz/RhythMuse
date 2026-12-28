@@ -25,6 +25,10 @@ struct RootView: View {
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .animation(.spring(response: 0.4, dampingFraction: 0.9), value: ui.showPlayer)
+        .animation(.easeInOut(duration: 0.18), value: ui.tab)
+        .sheet(item: $ui.editing) { track in
+            TrackEditor(track: track)
+        }
         .tint(Theme.accent(accent))
         .fileImporter(isPresented: $ui.importing,
                       allowedContentTypes: [.audio, .folder, UTType(filenameExtension: "lrc") ?? .plainText],
@@ -33,10 +37,10 @@ struct RootView: View {
                 Task { await library.importFiles(urls) }
             }
         }
-        .confirmationDialog("¿Borrar del teléfono?",
+        .confirmationDialog(tr("¿Borrar del teléfono?"),
                             isPresented: Binding(get: { ui.toDelete != nil }, set: { if !$0 { ui.toDelete = nil } }),
                             titleVisibility: .visible, presenting: ui.toDelete) { track in
-            Button("Borrar \(track.title)", role: .destructive) { player.removeFromLibrary(track) }
+            Button(trf("Borrar %@", track.title), role: .destructive) { player.removeFromLibrary(track) }
         }
         .sheet(item: $ui.addToPlaylist) { track in
             AddToPlaylistSheet(track: track)
@@ -99,9 +103,12 @@ struct BottomBars: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if player.current != nil { MiniPlayer() }
+            if player.current != nil {
+                MiniPlayer().transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             navBar
         }
+        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: player.current == nil)
         .padding(.horizontal, 16)
         .padding(.bottom, 2)
         .background {
@@ -138,7 +145,7 @@ struct BottomBars: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel(label)
+        .accessibilityLabel(tr(label))
     }
 }
 
@@ -152,7 +159,7 @@ struct MiniPlayer: View {
                 ArtworkView(id: track.id, size: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title).font(.inter(14, .bold)).lineLimit(1)
-                    Text("\(track.artist) — \(track.title)").font(.inter(12, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
+                    Text(shownName(track.artist)).font(.inter(12, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 Button { player.toggle() } label: {
@@ -189,17 +196,17 @@ struct AddToPlaylistSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Nueva lista") {
+                Section(tr("Nueva lista")) {
                     HStack {
-                        TextField("Nombre", text: $name)
-                        Button("Crear") {
+                        TextField(tr("Nombre"), text: $name)
+                        Button(tr("Crear")) {
                             library.createPlaylist(name, with: track.id)
                             dismiss()
                         }
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
-                Section("Tus listas") {
+                Section(tr("Tus listas")) {
                     ForEach(library.data.playlists) { list in
                         Button(list.name) {
                             library.add(track.id, to: list.id)
@@ -208,9 +215,9 @@ struct AddToPlaylistSheet: View {
                     }
                 }
             }
-            .navigationTitle("Añadir a una lista")
+            .navigationTitle(tr("Añadir a una lista"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Cerrar") { dismiss() } }
+            .toolbar { Button(tr("Cerrar")) { dismiss() } }
         }
         .presentationDetents([.medium, .large])
     }

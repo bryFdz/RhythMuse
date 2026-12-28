@@ -9,6 +9,40 @@ struct Track: Identifiable, Codable, Hashable {
     var duration: Double
     var added: Date
     var genre: String? = nil
+    var codec: String? = nil
+    var sampleRate: Double? = nil
+    var bitDepth: Int? = nil
+    var bitrate: Int? = nil          // kbps
+
+    var isLossless: Bool {
+        ["FLAC", "ALAC", "WAV", "AIFF", "PCM"].contains(codec ?? "")
+    }
+
+    var isHiRes: Bool {
+        isLossless && ((bitDepth ?? 0) >= 24 || (sampleRate ?? 0) > 48000)
+    }
+
+    // Describe el archivo, no la calidad de la grabación original.
+    var qualityText: String {
+        var parts = [codec ?? (id as NSString).pathExtension.uppercased()]
+        if isLossless {
+            var detail: [String] = []
+            if let bitDepth { detail.append("\(bitDepth) bit") }
+            if let sampleRate { detail.append(String(format: "%g kHz", sampleRate / 1000)) }
+            if !detail.isEmpty { parts.append(detail.joined(separator: " / ")) }
+        } else if let bitrate {
+            parts.append("\(bitrate) kbps")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+// Cambios hechos en la app; el archivo de audio no se modifica.
+struct TrackEdit: Codable {
+    var title: String? = nil
+    var artist: String? = nil
+    var album: String? = nil
+    var genre: String? = nil
 }
 
 struct Playlist: Identifiable, Codable {
@@ -23,6 +57,7 @@ struct UserData: Codable {
     var playlists: [Playlist] = []
     var history: [String] = []
     var playCounts: [String: Int] = [:]
+    var edits: [String: TrackEdit] = [:]
 
     init() {}
 
@@ -32,6 +67,7 @@ struct UserData: Codable {
         playlists = try c.decodeIfPresent([Playlist].self, forKey: .playlists) ?? []
         history = try c.decodeIfPresent([String].self, forKey: .history) ?? []
         playCounts = try c.decodeIfPresent([String: Int].self, forKey: .playCounts) ?? [:]
+        edits = try c.decodeIfPresent([String: TrackEdit].self, forKey: .edits) ?? [:]
     }
 }
 
@@ -61,6 +97,7 @@ final class UIState: ObservableObject {
     @Published var importing = false
     @Published var toDelete: Track? = nil
     @Published var addToPlaylist: Track? = nil
+    @Published var editing: Track? = nil
     @Published var pending: Route? = nil
     @Published var reselect = 0
 
@@ -76,9 +113,13 @@ func timeText(_ seconds: Double) -> String {
     return String(format: "%d:%02d", s / 60, s % 60)
 }
 
+func songCount(_ n: Int) -> String {
+    n == 1 ? tr("1 canción") : trf("%d canciones", n)
+}
+
 func summaryText(_ tracks: [Track]) -> String {
     let minutes = Int(tracks.reduce(0) { $0 + $1.duration } / 60)
-    let count = tracks.count == 1 ? "1 canción" : "\(tracks.count) canciones"
+    let count = songCount(tracks.count)
     if minutes < 60 { return "\(count) · \(minutes) min" }
     return "\(count) · \(minutes / 60) h \(minutes % 60) min"
 }

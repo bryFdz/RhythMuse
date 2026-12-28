@@ -15,7 +15,7 @@ struct HomeView: View {
     private var emptyState: some View {
         VStack(spacing: 16) {
             Text("RhythMuse").font(.inter(40, .heavy))
-            Text("Música, con estilo").font(.inter(16, .medium)).foregroundStyle(Theme.dim)
+            Text(tr("Música, con estilo")).font(.inter(16, .medium)).foregroundStyle(Theme.dim)
             if library.scanning { ProgressView() }
             ImportCard().padding(.top, 20)
         }
@@ -30,16 +30,16 @@ struct HomeView: View {
         return ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 24) {
                 if let hero = top.first ?? added.first {
-                    HeroView(track: hero, label: top.isEmpty ? "Recién añadida" : "En repetición",
+                    HeroView(track: hero, label: top.isEmpty ? tr("Recién añadida") : tr("En repetición"),
                              queue: top.isEmpty ? added : top)
                 }
                 VStack(alignment: .leading, spacing: 14) {
-                    SectionTitle(title: "Escuchado recientemente", route: .history).padding(.horizontal, 20)
+                    SectionTitle(title: tr("Escuchado recientemente"), route: .history).padding(.horizontal, 20)
                     shelf(recent, liked: true)
                 }
                 if !top.isEmpty {
                     VStack(spacing: 12) {
-                        SectionTitle(title: "Lo más escuchado", route: .topPlayed)
+                        SectionTitle(title: tr("Lo más escuchado"), route: .topPlayed)
                         ForEach(Array(top.prefix(5).enumerated()), id: \.element.id) { i, track in
                             TrackRow(track: track, number: i + 1) { player.play(top, startAt: i) }
                         }
@@ -47,7 +47,7 @@ struct HomeView: View {
                     .padding(.horizontal, 20)
                 }
                 VStack(alignment: .leading, spacing: 14) {
-                    SectionTitle(title: "Añadidas hace poco", route: .recentlyAdded).padding(.horizontal, 20)
+                    SectionTitle(title: tr("Añadidas hace poco"), route: .recentlyAdded).padding(.horizontal, 20)
                     shelf(added, liked: false)
                 }
             }
@@ -61,7 +61,7 @@ struct HomeView: View {
             LazyHStack(alignment: .top, spacing: 14) {
                 if liked {
                     NavigationLink(value: Route.liked) {
-                        card(title: "Favoritos", subtitle: "\(library.favorites.count) canciones") {
+                        card(title: tr("Favoritos"), subtitle: songCount(library.favorites.count)) {
                             LikedCover(size: 132)
                         }
                     }
@@ -69,7 +69,7 @@ struct HomeView: View {
                 }
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
                     Button { player.play(tracks, startAt: i) } label: {
-                        card(title: track.title, subtitle: track.artist) {
+                        card(title: track.title, subtitle: shownName(track.artist)) {
                             ArtworkView(id: track.id, size: 132)
                         }
                     }
@@ -115,7 +115,7 @@ struct HeroView: View {
                     Button {
                         player.play(queue, startAt: queue.firstIndex(of: track) ?? 0)
                     } label: {
-                        Label("Reproducir", systemImage: "play.fill")
+                        Label(tr("Reproducir"), systemImage: "play.fill")
                     }
                     .buttonStyle(PillStyle())
                 }
@@ -138,7 +138,7 @@ struct ImportCard: View {
                             .background(Theme.chip, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                 }
-                Text("¡Importa tu música aquí!").font(.inter(16, .bold))
+                Text(tr("¡Importa tu música aquí!")).font(.inter(16, .bold))
             }
             .foregroundStyle(.white)
             .padding(.vertical, 20)

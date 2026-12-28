@@ -26,13 +26,13 @@ struct CollectionView: View {
 
     private var title: String {
         switch route {
-        case .allSongs: return "Canciones"
-        case .liked: return "Favoritos"
-        case .history: return "Historial"
-        case .topPlayed: return "Más escuchadas"
-        case .recentlyAdded: return "Añadidas hace poco"
-        case .playlist(let id): return library.playlist(id)?.name ?? "Lista"
-        case .album(let name), .artist(let name), .genre(let name): return name
+        case .allSongs: return tr("Canciones")
+        case .liked: return tr("Favoritos")
+        case .history: return tr("Historial")
+        case .topPlayed: return tr("Más escuchadas")
+        case .recentlyAdded: return tr("Añadidas hace poco")
+        case .playlist(let id): return library.playlist(id)?.name ?? tr("Lista")
+        case .album(let name), .artist(let name), .genre(let name): return shownName(name)
         default: return ""
         }
     }
@@ -74,7 +74,7 @@ struct CollectionView: View {
         return ScrollView(showsIndicators: false) {
             LazyVStack(spacing: 14) {
                 header(tracks, first: first)
-                if searching { SearchField(prompt: "Buscar en \(title)", text: $text) }
+                if searching { SearchField(prompt: trf("Buscar en %@", title), text: $text) }
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
                     TrackRow(track: track, playlistID: playlistID) { player.play(tracks, startAt: i) }
                 }
@@ -88,10 +88,10 @@ struct CollectionView: View {
                 .ignoresSafeArea()
         }
         .background(Theme.background)
-        .alert("Cambiar nombre", isPresented: $renaming) {
-            TextField("Nombre", text: $newName)
-            Button("Guardar") { if let playlistID { library.renamePlaylist(playlistID, to: newName) } }
-            Button("Cancelar", role: .cancel) {}
+        .alert(tr("Cambiar nombre"), isPresented: $renaming) {
+            TextField(tr("Nombre"), text: $newName)
+            Button(tr("Guardar")) { if let playlistID { library.renamePlaylist(playlistID, to: newName) } }
+            Button(tr("Cancelar"), role: .cancel) {}
         }
     }
 
@@ -107,7 +107,7 @@ struct CollectionView: View {
                 Text(title).font(.inter(30, .bold)).lineLimit(2)
                 Text(summaryText(source)).font(.inter(13, .medium)).foregroundStyle(Theme.dim)
                 HStack(spacing: 10) {
-                    Button { player.play(tracks, shuffle: false) } label: { Label("Reproducir", systemImage: "play.fill") }
+                    Button { player.play(tracks, shuffle: false) } label: { Label(tr("Reproducir"), systemImage: "play.fill") }
                         .buttonStyle(PillStyle())
                     Button { player.playShuffled(tracks) } label: { CircleIcon(name: "shuffle") }
                         .buttonStyle(PressStyle())
@@ -115,12 +115,12 @@ struct CollectionView: View {
                         .buttonStyle(PressStyle())
                 }
                 Menu {
-                    Picker("Ordenar", selection: $sort) {
-                        ForEach(TrackSort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    Picker(tr("Ordenar"), selection: $sort) {
+                        ForEach(TrackSort.allCases, id: \.self) { Text(tr($0.rawValue)).tag($0) }
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(sort.rawValue.lowercased())
+                        Text(tr(sort.rawValue).lowercased())
                         Image(systemName: "chevron.down")
                     }
                     .font(.inter(13, .semibold))
@@ -150,13 +150,13 @@ struct CollectionView: View {
 
     private var playlistMenu: some View {
         Menu {
-            Button { newName = title; renaming = true } label: { Label("Cambiar nombre", systemImage: "pencil") }
+            Button { newName = title; renaming = true } label: { Label(tr("Cambiar nombre"), systemImage: "pencil") }
             Button(role: .destructive) {
                 if let playlistID {
                     dismiss()
                     library.deletePlaylist(playlistID)
                 }
-            } label: { Label("Borrar lista", systemImage: "trash") }
+            } label: { Label(tr("Borrar lista"), systemImage: "trash") }
         } label: {
             CircleIcon(name: "ellipsis")
         }

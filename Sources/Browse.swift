@@ -20,7 +20,7 @@ struct GroupRow: View {
                 ArtworkView(id: group.tracks[0].id, size: 52)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(group.name).font(.inter(15, .semibold)).lineLimit(1)
+                Text(shownName(group.name)).font(.inter(15, .semibold)).lineLimit(1)
                 Text(summaryText(group.tracks)).font(.inter(12, .medium)).foregroundStyle(Theme.dim)
             }
             Spacer()
@@ -43,8 +43,8 @@ struct AlbumGrid: View {
                         CoverImage(id: album.tracks[0].id, iconSize: 40)
                             .aspectRatio(1, contentMode: .fit)
                             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        Text(album.name).font(.inter(14, .bold)).lineLimit(1)
-                        Text(album.tracks[0].artist).font(.inter(12, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
+                        Text(shownName(album.name)).font(.inter(14, .bold)).lineLimit(1)
+                        Text(shownName(album.tracks[0].artist)).font(.inter(12, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
                     }
                     .foregroundStyle(.white)
                 }
@@ -65,8 +65,8 @@ struct SearchView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(spacing: 16) {
-                ScreenTitle(text: "Buscar")
-                SearchField(prompt: "Canciones, artistas, álbumes…", text: $text)
+                ScreenTitle(text: tr("Buscar"))
+                SearchField(prompt: tr("Canciones, artistas, álbumes…"), text: $text)
                 if text.isEmpty { explore } else { results }
             }
             .padding(.horizontal, 20)
@@ -79,7 +79,7 @@ struct SearchView: View {
 
     @ViewBuilder private var explore: some View {
         if !library.genres.isEmpty {
-            SectionTitle(title: "Explorar géneros")
+            SectionTitle(title: tr("Explorar géneros"))
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(library.genres) { genre in
                     NavigationLink(value: Route.genre(genre.name)) { genreTile(genre) }
@@ -88,7 +88,7 @@ struct SearchView: View {
             }
         }
         if !library.artists.isEmpty {
-            SectionTitle(title: "Artistas")
+            SectionTitle(title: tr("Artistas"))
             ForEach(library.artists) { artist in
                 NavigationLink(value: Route.artist(artist.name)) { GroupRow(group: artist, round: true) }
                     .buttonStyle(.plain)
@@ -98,7 +98,7 @@ struct SearchView: View {
 
     private func genreTile(_ genre: TrackGroup) -> some View {
         let palette = Palette.placeholder(genre.name)
-        return Text(genre.name)
+        return Text(shownName(genre.name))
             .font(.inter(16, .bold))
             .foregroundStyle(.white)
             .lineLimit(2)
@@ -113,21 +113,21 @@ struct SearchView: View {
         let artists = library.artists.filter { matches($0.name) }
         let albums = library.albums.filter { matches($0.name) }
         if songs.isEmpty && artists.isEmpty && albums.isEmpty {
-            Text("Sin resultados").font(.inter(15, .medium)).foregroundStyle(Theme.dim).padding(.top, 40)
+            Text(tr("Sin resultados")).font(.inter(15, .medium)).foregroundStyle(Theme.dim).padding(.top, 40)
         }
         if !artists.isEmpty {
-            SectionTitle(title: "Artistas")
+            SectionTitle(title: tr("Artistas"))
             ForEach(artists) { artist in
                 NavigationLink(value: Route.artist(artist.name)) { GroupRow(group: artist, round: true) }
                     .buttonStyle(.plain)
             }
         }
         if !albums.isEmpty {
-            SectionTitle(title: "Álbumes")
+            SectionTitle(title: tr("Álbumes"))
             AlbumGrid(albums: albums)
         }
         if !songs.isEmpty {
-            SectionTitle(title: "Canciones")
+            SectionTitle(title: tr("Canciones"))
             ForEach(Array(songs.enumerated()), id: \.element.id) { i, track in
                 TrackRow(track: track) { player.play(songs, startAt: i) }
             }
@@ -161,11 +161,11 @@ struct LibraryView: View {
         ScrollView(showsIndicators: false) {
             LazyVStack(spacing: 16) {
                 HStack {
-                    ScreenTitle(text: "Biblioteca")
+                    ScreenTitle(text: tr("Biblioteca"))
                     Button { ui.importing = true } label: { CircleIcon(name: "plus") }
                         .buttonStyle(PressStyle())
                 }
-                SearchField(prompt: "Buscar en tu biblioteca", text: $text)
+                SearchField(prompt: tr("Buscar en tu biblioteca"), text: $text)
                 chips
                 if library.scanning { ProgressView() }
                 section
@@ -177,10 +177,10 @@ struct LibraryView: View {
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await library.scan() }
         .background(Theme.background)
-        .alert("Nueva lista", isPresented: $creating) {
-            TextField("Nombre", text: $name)
-            Button("Crear") { library.createPlaylist(name) }
-            Button("Cancelar", role: .cancel) {}
+        .alert(tr("Nueva lista"), isPresented: $creating) {
+            TextField(tr("Nombre"), text: $name)
+            Button(tr("Crear")) { library.createPlaylist(name) }
+            Button(tr("Cancelar"), role: .cancel) {}
         }
     }
 
@@ -188,7 +188,7 @@ struct LibraryView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(LibraryFilter.allCases, id: \.self) { item in
-                    Chip(title: item.rawValue, selected: filter == item) { filter = item }
+                    Chip(title: tr(item.rawValue), selected: filter == item) { filter = item }
                 }
             }
         }
@@ -216,14 +216,14 @@ struct LibraryView: View {
 
     @ViewBuilder private var overview: some View {
         ImportCard()
-        SectionTitle(title: "Toda tu música")
+        SectionTitle(title: tr("Toda tu música"))
         LazyVGrid(columns: columns, spacing: 12) {
-            stat("Canciones", "music.note", library.tracks.count, .allSongs)
-            stat("Favoritos", "heart.fill", library.favorites.count, .liked)
-            stat("Más escuchadas", "flame.fill", library.mostPlayed.count, .topPlayed)
-            stat("Recientes", "clock.fill", library.recentlyAdded.count, .recentlyAdded)
+            stat(tr("Canciones"), "music.note", library.tracks.count, .allSongs)
+            stat(tr("Favoritos"), "heart.fill", library.favorites.count, .liked)
+            stat(tr("Más escuchadas"), "flame.fill", library.mostPlayed.count, .topPlayed)
+            stat(tr("Recientes"), "clock.fill", library.recentlyAdded.count, .recentlyAdded)
         }
-        SectionTitle(title: "Listas")
+        SectionTitle(title: tr("Listas"))
         playlistGrid
     }
 
@@ -246,15 +246,15 @@ struct LibraryView: View {
 
     private var playlistGrid: some View {
         LazyVGrid(columns: columns, spacing: 12) {
-            Button { name = ""; creating = true } label: { playlistCard("Nueva lista", "plus", "Crear") }
+            Button { name = ""; creating = true } label: { playlistCard(tr("Nueva lista"), "plus", tr("Crear")) }
                 .buttonStyle(PressStyle())
             NavigationLink(value: Route.liked) {
-                playlistCard("Favoritos", "heart.fill", "\(library.favorites.count) canciones")
+                playlistCard(tr("Favoritos"), "heart.fill", songCount(library.favorites.count))
             }
             .buttonStyle(PressStyle())
             ForEach(library.data.playlists.filter { matches($0.name) }) { list in
                 NavigationLink(value: Route.playlist(list.id)) {
-                    playlistCard(list.name, "music.note.list", "\(list.trackIDs.count) canciones")
+                    playlistCard(list.name, "music.note.list", songCount(list.trackIDs.count))
                 }
                 .buttonStyle(PressStyle())
             }
@@ -277,7 +277,7 @@ struct LibraryView: View {
     @ViewBuilder private func songList(_ songs: [Track]) -> some View {
         if !songs.isEmpty {
             HStack {
-                Button { player.play(songs, shuffle: false) } label: { Label("Reproducir", systemImage: "play.fill") }
+                Button { player.play(songs, shuffle: false) } label: { Label(tr("Reproducir"), systemImage: "play.fill") }
                     .buttonStyle(PillStyle())
                 Button { player.playShuffled(songs) } label: { CircleIcon(name: "shuffle") }
                     .buttonStyle(PressStyle())

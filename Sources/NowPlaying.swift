@@ -39,8 +39,8 @@ struct StylePicker: View {
                 ForEach(PlayerStyle.allCases, id: \.self) { style in
                     Button { selection = style.rawValue } label: {
                         VStack(spacing: 10) {
-                            Image(systemName: style.icon).font(.system(size: 30, weight: .light))
-                            Text(style.name).font(.inter(12, .semibold))
+                            Image(systemName: style.icon).font(.system(size: 28, weight: .semibold))
+                            Text(tr(style.name)).font(.inter(12, .semibold))
                         }
                         .foregroundStyle(.white)
                         .frame(width: 92, height: 120)
@@ -65,6 +65,7 @@ struct NowPlayingView: View {
     @State private var lyrics: [LyricLine] = []
     @State private var dragDown: CGFloat = 0
     @State private var choosingStyle = false
+    @State private var lyricsTrack = ""
 
     private var style: PlayerStyle { PlayerStyle(rawValue: styleIndex) ?? .flagship }
 
@@ -85,14 +86,17 @@ struct NowPlayingView: View {
             .background { backdrop(track) }
             .offset(y: dragDown)
             .task(id: "\(track.id)#\(library.revision)") {
-                lyrics = []
+                if lyricsTrack != track.id {
+                    lyrics = []
+                    lyricsTrack = track.id
+                }
                 lyrics = await Lyrics.load(audio: library.url(for: track), lrc: library.lyricsURL(for: track))
             }
             .sheet(isPresented: $choosingStyle) {
                 VStack(spacing: 16) {
-                    Text("Estilos").font(.inter(20, .bold))
+                    Text(tr("Estilos")).font(.inter(20, .bold))
                     StylePicker(selection: $styleIndex)
-                    Button("Listo") { choosingStyle = false }.buttonStyle(PillStyle())
+                    Button(tr("Listo")) { choosingStyle = false }.buttonStyle(PillStyle())
                 }
                 .padding(20)
                 .presentationDetents([.height(280)])
@@ -173,7 +177,12 @@ struct NowPlayingView: View {
 
     private func mainPage(_ track: Track) -> some View {
         VStack(spacing: 14) {
-            gestureArea { hero(track) }
+            gestureArea {
+                hero(track)
+                    .id(track.id)
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+            .animation(.spring(response: 0.45, dampingFraction: 0.85), value: track.id)
             if style == .classic || style == .turntable {
                 songInfo(track)
                 currentLine
@@ -218,7 +227,7 @@ struct NowPlayingView: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title).font(.inter(22, .bold)).lineLimit(1)
-                Text(track.artist).font(.inter(16, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
+                Text(shownName(track.artist)).font(.inter(16, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
             }
             Spacer(minLength: 0)
             Button {
@@ -226,17 +235,19 @@ struct NowPlayingView: View {
                 library.toggleFavorite(track.id)
             } label: {
                 CircleIcon(name: library.isFavorite(track.id) ? "heart.fill" : "heart", size: 36)
+                    .scaleEffect(library.isFavorite(track.id) ? 1.12 : 1)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.4), value: library.isFavorite(track.id))
             }
             .buttonStyle(PressStyle())
             Menu {
-                Button { choosingStyle = true } label: { Label("Cambiar estilo", systemImage: "paintbrush") }
+                Button { choosingStyle = true } label: { Label(tr("Cambiar estilo"), systemImage: "paintbrush") }
                 Menu {
-                    Button("15 minutos") { player.setSleepTimer(minutes: 15) }
-                    Button("30 minutos") { player.setSleepTimer(minutes: 30) }
-                    Button("1 hora") { player.setSleepTimer(minutes: 60) }
-                    Button("Al terminar la canción") { player.sleepAfterTrack() }
-                    Button("Desactivar") { player.setSleepTimer(minutes: 0) }
-                } label: { Label("Temporizador", systemImage: "moon") }
+                    Button(tr("15 minutos")) { player.setSleepTimer(minutes: 15) }
+                    Button(tr("30 minutos")) { player.setSleepTimer(minutes: 30) }
+                    Button(tr("1 hora")) { player.setSleepTimer(minutes: 60) }
+                    Button(tr("Al terminar la canción")) { player.sleepAfterTrack() }
+                    Button(tr("Desactivar")) { player.setSleepTimer(minutes: 0) }
+                } label: { Label(tr("Temporizador"), systemImage: "moon") }
                 TrackMenu(track: track)
             } label: {
                 CircleIcon(name: "ellipsis", size: 36)
@@ -325,7 +336,7 @@ struct NowPlayingView: View {
         HStack {
             HStack(spacing: 6) {
                 RoutePicker().frame(width: 26, height: 26)
-                Text(player.outputName).font(.inter(12, .semibold)).lineLimit(1)
+                Text(tr(player.outputName)).font(.inter(12, .semibold)).lineLimit(1)
             }
             .padding(.horizontal, 10)
             .frame(height: 34)
@@ -340,7 +351,7 @@ struct NowPlayingView: View {
     }
 
     private func pageButton(_ target: PlayerPage, _ icon: String) -> some View {
-        Button { page = page == target ? .main : target } label: {
+        Button { withAnimation(.easeInOut(duration: 0.25)) { page = page == target ? .main : target } } label: {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: .semibold))
                 .frame(width: 52, height: 34)
@@ -350,7 +361,7 @@ struct NowPlayingView: View {
 
     private var lyricPeek: some View {
         Button { page = .lyrics } label: {
-            CurrentLyric(lines: lyrics, fallback: "Letra")
+            CurrentLyric(lines: lyrics, fallback: tr("Letra"))
                 .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -392,8 +403,8 @@ struct NowPlayingView: View {
         VStack(spacing: 10) {
             pageHeader(track)
             HStack(spacing: 8) {
-                Chip(title: "Aleatorio", selected: player.shuffled) { player.toggleShuffle() }
-                Chip(title: player.repeatMode == .one ? "Repetir una" : "Repetir todo",
+                Chip(title: tr("Aleatorio"), selected: player.shuffled) { player.toggleShuffle() }
+                Chip(title: player.repeatMode == .one ? tr("Repetir una") : tr("Repetir todo"),
                      selected: player.repeatMode != .off) { player.cycleRepeat() }
                 Spacer()
             }
@@ -430,7 +441,7 @@ struct QueueList: View {
                     player.setUpcoming(ids)
                 }
             } header: {
-                Text(upcoming.isEmpty ? "No hay más canciones" : "A continuación")
+                Text(upcoming.isEmpty ? tr("No hay más canciones") : tr("A continuación"))
                     .font(.inter(13, .bold))
             }
         }
@@ -469,7 +480,9 @@ struct SeekBar: View {
                 Text(timeText(shown))
                 Spacer()
                 if let track = player.current {
-                    Text((track.id as NSString).pathExtension.uppercased())
+                    Text((track.isHiRes ? "Hi-Res · " : "") + track.qualityText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .padding(.horizontal, 8).padding(.vertical, 2)
                         .background(Color.white.opacity(0.1), in: Capsule())
                 }

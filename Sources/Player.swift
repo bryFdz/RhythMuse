@@ -36,7 +36,7 @@ final class Player: ObservableObject {
     @Published private(set) var space = UserDefaults.standard.double(forKey: "space")
     @Published private(set) var sleepUntil: Date? = nil
     @Published private(set) var sleepAtTrackEnd = false
-    @Published private(set) var outputName = "Altavoz"
+    @Published private(set) var outputName = tr("Altavoz")
 
     let clock = PlaybackClock()
 
@@ -333,6 +333,13 @@ final class Player: ObservableObject {
         if wasPlaying { resume() } else { updateNowPlaying() }
     }
 
+    // Vuelve a leer los datos de la canción actual después de editarla.
+    func refreshCurrent() {
+        guard let id = current?.id, let track = library.track(id) else { return }
+        current = track
+        updateNowPlaying()
+    }
+
     func removeFromLibrary(_ track: Track) {
         if current?.id == track.id {
             stopDecks()
@@ -517,9 +524,9 @@ final class Player: ObservableObject {
     private func refreshOutput() {
         let port = AVAudioSession.sharedInstance().currentRoute.outputs.first
         if port == nil || port?.portType == .builtInSpeaker || port?.portType == .builtInReceiver {
-            outputName = "Altavoz"
+            outputName = tr("Altavoz")
         } else {
-            outputName = port?.portName ?? "Altavoz"
+            outputName = port?.portName ?? tr("Altavoz")
         }
     }
 

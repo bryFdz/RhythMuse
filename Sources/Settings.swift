@@ -36,15 +36,17 @@ struct SettingsView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
-                ScreenTitle(text: "Ajustes")
-                link(.audioLab, "Audio Lab", "Ecualizador, efectos, fundido y temporizador", "slider.vertical.3")
-                link(.customize, "Personalizar", "Estilo del reproductor, color y portadas", "paintbrush.fill")
-                link(.storage, "Almacenamiento", "Cuánto ocupa tu música", "internaldrive.fill")
+                ScreenTitle(text: tr("Ajustes"))
+                link(.audioLab, "Audio Lab", tr("Ecualizador, efectos, fundido y temporizador"), "slider.vertical.3")
+                link(.customize, tr("Personalizar"), tr("Estilo del reproductor, color y portadas"), "paintbrush.fill")
+                link(.storage, tr("Almacenamiento"), tr("Cuánto ocupa tu música"), "internaldrive.fill")
+                LyricsBatchCard()
+                BackupCard()
                 Card {
                     VStack(alignment: .leading, spacing: 14) {
-                        Button { ui.importing = true } label: { Label("Importar música", systemImage: "plus") }
+                        Button { ui.importing = true } label: { Label(tr("Importar música"), systemImage: "plus") }
                         Button { Task { await library.scan(force: true) } } label: {
-                            Label("Volver a leer etiquetas", systemImage: "arrow.clockwise")
+                            Label(tr("Volver a leer etiquetas"), systemImage: "arrow.clockwise")
                         }
                         .disabled(library.scanning)
                     }
@@ -52,8 +54,8 @@ struct SettingsView: View {
                 }
                 Card {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("RhythMuse 2.0").font(.inter(15, .bold))
-                        Text("Software libre bajo GPL-3.0. Diseño basado en Mochy Music, de realidkroo y colaboradores. Fuente Inter (SIL OFL 1.1). Letras en línea de lrclib.net.")
+                        Text("RhythMuse 2.1").font(.inter(15, .bold))
+                        Text(tr("Software libre bajo GPL-3.0. Diseño basado en Mochy Music, de realidkroo y colaboradores. Fuente Inter (SIL OFL 1.1). Letras de lrclib.net y portadas de MusicBrainz y Cover Art Archive."))
                             .font(.inter(12))
                             .foregroundStyle(Theme.dim)
                     }
@@ -75,7 +77,7 @@ struct SettingsView: View {
                         Text(subtitle).font(.inter(12, .medium)).foregroundStyle(Theme.dim)
                     }
                     Spacer()
-                    Image(systemName: icon).font(.system(size: 30, weight: .light)).foregroundStyle(.tint)
+                    Image(systemName: icon).font(.system(size: 28, weight: .semibold)).foregroundStyle(.tint)
                 }
                 .foregroundStyle(.white)
             }
@@ -94,9 +96,9 @@ struct AudioLabView: View {
                     VStack(alignment: .leading, spacing: 30) {
                         HStack {
                             Spacer()
-                            Image(systemName: "slider.vertical.3").font(.system(size: 54, weight: .light))
+                            Image(systemName: "slider.vertical.3").font(.system(size: 48, weight: .semibold))
                         }
-                        Text("Ecualizador").font(.inter(24, .bold))
+                        Text(tr("Ecualizador")).font(.inter(24, .bold))
                     }
                     .foregroundStyle(.white)
                 }
@@ -110,16 +112,16 @@ struct AudioLabView: View {
 
     private var effects: some View {
         VStack(spacing: 14) {
-            Text("Efectos de audio").font(.inter(20, .bold)).frame(maxWidth: .infinity, alignment: .leading)
-            LabeledSlider(title: "Refuerzo de graves", value: "\(Int(player.bass)) dB",
+            Text(tr("Efectos de audio")).font(.inter(20, .bold)).frame(maxWidth: .infinity, alignment: .leading)
+            LabeledSlider(title: tr("Refuerzo de graves"), value: "\(Int(player.bass)) dB",
                           binding: Binding(get: { player.bass }, set: { player.setBass($0) }), range: 0...12, step: 1)
-            LabeledSlider(title: "Sonido envolvente", value: "\(Int(player.space)) %",
+            LabeledSlider(title: tr("Sonido envolvente"), value: "\(Int(player.space)) %",
                           binding: Binding(get: { player.space }, set: { player.setSpace($0) }), range: 0...60, step: 5)
-            LabeledSlider(title: "Velocidad", value: String(format: "%.2f×", player.rate),
+            LabeledSlider(title: tr("Velocidad"), value: String(format: "%.2f×", player.rate),
                           binding: Binding(get: { player.rate }, set: { player.setRate($0) }), range: 0.5...1.5, step: 0.05)
-            LabeledSlider(title: "Tono", value: "\(Int(player.pitch)) semitonos",
+            LabeledSlider(title: tr("Tono"), value: trf("%d semitonos", Int(player.pitch)),
                           binding: Binding(get: { player.pitch }, set: { player.setPitch($0) }), range: -6...6, step: 1)
-            Button("Restablecer") {
+            Button(tr("Restablecer")) {
                 player.setBass(0)
                 player.setSpace(0)
                 player.setRate(1)
@@ -132,12 +134,12 @@ struct AudioLabView: View {
     private var transition: some View {
         VStack(spacing: 12) {
             HStack {
-                Text("Transición").font(.inter(20, .bold))
+                Text(tr("Transición")).font(.inter(20, .bold))
                 Spacer()
                 Image(systemName: "point.topleft.down.curvedto.point.bottomright.up").foregroundStyle(.tint)
             }
-            LabeledSlider(title: "Fundido cruzado",
-                          value: player.crossfade == 0 ? "No" : "\(Int(player.crossfade)) s",
+            LabeledSlider(title: tr("Fundido cruzado"),
+                          value: player.crossfade == 0 ? tr("No") : "\(Int(player.crossfade)) s",
                           binding: Binding(get: { player.crossfade }, set: { player.setCrossfade($0) }),
                           range: 0...12, step: 1)
         }
@@ -145,18 +147,18 @@ struct AudioLabView: View {
 
     private var sleep: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Temporizador").font(.inter(20, .bold))
+            Text(tr("Temporizador")).font(.inter(20, .bold))
             HStack(spacing: 8) {
                 ForEach([15, 30, 60], id: \.self) { minutes in
                     Chip(title: "\(minutes) min", selected: false) { player.setSleepTimer(minutes: minutes) }
                 }
-                Chip(title: "No", selected: player.sleepUntil == nil && !player.sleepAtTrackEnd) {
+                Chip(title: tr("No"), selected: player.sleepUntil == nil && !player.sleepAtTrackEnd) {
                     player.setSleepTimer(minutes: 0)
                 }
             }
-            Chip(title: "Al terminar la canción", selected: player.sleepAtTrackEnd) { player.sleepAfterTrack() }
+            Chip(title: tr("Al terminar la canción"), selected: player.sleepAtTrackEnd) { player.sleepAfterTrack() }
             if let end = player.sleepUntil {
-                Text("Se pausará a las \(end.formatted(date: .omitted, time: .shortened))")
+                Text(trf("Se pausará a las %@", end.formatted(date: .omitted, time: .shortened)))
                     .font(.inter(12)).foregroundStyle(Theme.dim)
             }
         }
@@ -176,11 +178,11 @@ struct EqualizerView: View {
     ]
 
     var body: some View {
-        SubScreen(title: "Ecualizador") {
+        SubScreen(title: tr("Ecualizador")) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(presets, id: \.0) { preset in
-                        Chip(title: preset.0, selected: player.gains == preset.1) { player.setEqualizer(preset.1) }
+                        Chip(title: tr(preset.0), selected: player.gains == preset.1) { player.setEqualizer(preset.1) }
                     }
                 }
             }
@@ -233,19 +235,33 @@ struct CustomizeView: View {
     @AppStorage("rounding") private var rounding = 25.0
     @AppStorage("playerStyle") private var style = 0
     @AppStorage("lyricSize") private var lyricSize = 28.0
+    @AppStorage("lang") private var lang = ""
 
     var body: some View {
-        SubScreen(title: "Personalizar") {
+        SubScreen(title: tr("Personalizar")) {
             Card {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Color").font(.inter(14, .semibold))
+                    Text(tr("Idioma")).font(.inter(14, .semibold))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Language.options, id: \.code) { option in
+                                Chip(title: option.code.isEmpty ? tr("Automático") : option.name,
+                                     selected: lang == option.code) { lang = option.code }
+                            }
+                        }
+                    }
+                }
+            }
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(tr("Color")).font(.inter(14, .semibold))
                     HStack {
                         ForEach(Theme.accents.indices, id: \.self) { i in
                             Circle().fill(Theme.accents[i]).frame(width: 34, height: 34)
                                 .overlay(Circle().stroke(Color.white, lineWidth: accent == i ? 3 : 0).padding(-4))
                                 .frame(maxWidth: .infinity)
                                 .onTapGesture { accent = i }
-                                .accessibilityLabel(Theme.accentNames[i])
+                                .accessibilityLabel(tr(Theme.accentNames[i]))
                         }
                     }
                 }
@@ -254,7 +270,7 @@ struct CustomizeView: View {
                 VStack(spacing: 10) {
                     HStack(alignment: .bottom) {
                         VStack(alignment: .leading, spacing: 30) {
-                            Text("Redondeo\nde portadas").font(.inter(14, .semibold))
+                            Text(tr("Redondeo\nde portadas")).font(.inter(14, .semibold))
                             Text("\(Int(rounding))px").font(.inter(28, .bold))
                         }
                         Spacer()
@@ -267,14 +283,14 @@ struct CustomizeView: View {
             }
             Card {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Estilo del reproductor").font(.inter(14, .semibold))
+                    Text(tr("Estilo del reproductor")).font(.inter(14, .semibold))
                     StylePicker(selection: $style)
                 }
             }
             Card {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Letra de ejemplo").font(.inter(CGFloat(lyricSize), .bold))
-                    LabeledSlider(title: "Tamaño de la letra", value: "\(Int(lyricSize))",
+                    Text(tr("Letra de ejemplo")).font(.inter(CGFloat(lyricSize), .bold))
+                    LabeledSlider(title: tr("Tamaño de la letra"), value: "\(Int(lyricSize))",
                                   binding: $lyricSize, range: 20...38, step: 1)
                 }
             }
@@ -287,10 +303,10 @@ struct StorageView: View {
     @State private var use = StorageUse()
 
     var body: some View {
-        SubScreen(title: "Almacenamiento") {
+        SubScreen(title: tr("Almacenamiento")) {
             Card {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("General").font(.inter(15, .bold))
+                    Text(tr("General")).font(.inter(15, .bold))
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.white.opacity(0.2))
@@ -298,17 +314,17 @@ struct StorageView: View {
                         }
                     }
                     .frame(height: 9)
-                    Text("\(bytes(use.free)) libres").font(.inter(12, .medium)).foregroundStyle(Theme.dim)
+                    Text(trf("%@ libres", bytes(use.free))).font(.inter(12, .medium)).foregroundStyle(Theme.dim)
                 }
             }
             Card {
                 VStack(spacing: 12) {
-                    row("Música", use.music)
-                    row("Letras", use.lyrics)
-                    row("Portadas en caché", use.covers)
+                    row(tr("Música"), use.music)
+                    row(tr("Letras"), use.lyrics)
+                    row(tr("Portadas en caché"), use.covers)
                 }
             }
-            Button("Regenerar portadas") {
+            Button(tr("Regenerar portadas")) {
                 Task {
                     await library.rebuildCovers()
                     use = library.storageUse()
