@@ -83,7 +83,7 @@ enum Route: Hashable {
     case album(String)
     case artist(String)
     case genre(String)
-    case audioLab, equalizer, customize, storage
+    case audioLab, equalizer, customize, storage, nodes
 }
 
 // Tracks waiting to be added to a playlist.

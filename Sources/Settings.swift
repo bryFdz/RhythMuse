@@ -40,6 +40,7 @@ struct SettingsView: View {
                 link(.audioLab, "Audio Lab", tr("Ecualizador, efectos, fundido y temporizador"), "slider.vertical.3")
                 link(.customize, tr("Personalizar"), tr("Estilo del reproductor, color y portadas"), "paintbrush.fill")
                 link(.storage, tr("Almacenamiento"), tr("Cuánto ocupa tu música"), "internaldrive.fill")
+                link(.nodes, tr("Nodos"), tr("Conecta APIs y descarga música (experimental)"), "point.3.connected.trianglepath.dotted")
                 LyricsBatchCard()
                 BackupCard()
                 Card {
@@ -54,7 +55,7 @@ struct SettingsView: View {
                 }
                 Card {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("RhythMuse 2.1").font(.inter(15, .bold))
+                        Text("RhythMuse 2.3 test").font(.inter(15, .bold))
                         Text(tr("Software libre bajo GPL-3.0. Diseño basado en Mochy Music, de realidkroo y colaboradores. Fuente Inter (SIL OFL 1.1). Letras de lrclib.net y portadas de MusicBrainz y Cover Art Archive."))
                             .font(.inter(12))
                             .foregroundStyle(Theme.dim)
@@ -236,9 +237,13 @@ struct CustomizeView: View {
     @AppStorage("playerStyle") private var style = 0
     @AppStorage("lyricSize") private var lyricSize = 28.0
     @AppStorage("lang") private var lang = ""
+    @AppStorage("tilt") private var tilt = true
 
     var body: some View {
         SubScreen(title: tr("Personalizar")) {
+            Card {
+                Toggle(isOn: $tilt) { Text(tr("Movimiento al inclinar el teléfono")).font(.inter(14, .semibold)) }
+            }
             Card {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(tr("Idioma")).font(.inter(14, .semibold))

@@ -115,7 +115,7 @@ struct NowPlayingView: View {
                 .overlay(Color.black.opacity(0.45))
             LinearGradient(colors: [.clear, palette.dark.opacity(0.8)], startPoint: .center, endPoint: .bottom)
             if page == .main && (style == .flagship || style == .poster) {
-                fullCover(track)
+                fullCover(track).tilt(scale: 1.08)
             }
         }
         .ignoresSafeArea()
@@ -209,8 +209,9 @@ struct NowPlayingView: View {
                     .animation(.spring(response: 0.5, dampingFraction: 0.6), value: player.isPlaying)
                     .frame(width: geo.size.width, height: geo.size.height)
             }
+            .tilt()
         case .turntable:
-            Turntable(id: track.id, playing: player.isPlaying)
+            Turntable(id: track.id, playing: player.isPlaying).tilt()
         case .poster:
             Text(track.title.uppercased())
                 .font(.inter(54, .heavy))

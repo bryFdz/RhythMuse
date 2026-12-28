@@ -103,6 +103,7 @@ struct RouteView: View {
         case .equalizer: EqualizerView()
         case .customize: CustomizeView()
         case .storage: StorageView()
+        case .nodes: NodesView()
         default: CollectionView(route: route)
         }
     }
