@@ -1,53 +1,53 @@
 # RhythMuse
 
-Reproductor de música local para iOS 16 o posterior, escrito en SwiftUI. Su diseño se basa en
-[Mochy Music](https://github.com/realidkroo/Mochy-Music). No está afiliado a ese proyecto.
+Local music player for iOS 16 or later, written in SwiftUI. Its design is based on
+[Mochy Music](https://github.com/realidkroo/Mochy-Music). It is not affiliated with that project.
 
-## Funciones
-- Inicio, búsqueda, biblioteca, favoritos, listas e historial
-- Cinco estilos de reproductor: Flagship, Clásico, Tocadiscos, Póster y Letra
-- Letras sincronizadas (archivo `.lrc`, incrustadas o descargadas de [LRCLIB](https://lrclib.net))
-- Cola editable, fundido entre canciones y temporizador
-- Ecualizador de 10 bandas, graves, envolvente, velocidad y tono
-- Controles en la pantalla de bloqueo
+## Features
+- Home, search, library, favorites, playlists and history
+- Five player styles: Flagship, Classic, Turntable, Poster and Lyrics
+- Synchronized lyrics (`.lrc` file, embedded, or downloaded from [LRCLIB](https://lrclib.net))
+- Editable queue, crossfade between tracks and timer
+- 10-band equalizer, bass, envelope, speed and pitch
+- Lock screen controls
 
-## Instalación
-1. Abre la pestaña **Actions** y entra en la última ejecución correcta de **Compilar IPA**.
-2. En **Artifacts**, descarga `RhythMuse-ipa` y extrae el zip.
-3. Instala `RhythMuse.ipa` con SideStore.
+## Installation
+1. Open the **Actions** tab and go to the latest successful run of **Build IPA**.
+2. Under **Artifacts**, download `RhythMuse-ipa` and extract the zip.
+3. Install `RhythMuse.ipa` with SideStore.
 
-Para actualizar, instala encima sin borrar la app: al borrarla se elimina la música copiada dentro.
+To update, install over the existing app without deleting it: deleting the app removes the music copied inside.
 
-## Añadir música
-Usa el botón **+** en Biblioteca, o copia archivos en Archivos > En mi iPhone > RhythMuse.
+## Adding music
+Use the **+** button in Library, or copy files to Files > On My iPhone > RhythMuse.
 
-Formatos: mp3, m4a, aac, flac, wav, aiff y caf. No admite ogg ni opus.
+Formats: mp3, m4a, aac, flac, wav, aiff and caf. ogg and opus are not supported.
 
-Para añadir letras, pon un archivo `.lrc` con el mismo nombre junto a la canción.
+To add lyrics, place a `.lrc` file with the same name next to the song.
 
-## Estructura
-| Ruta | Contenido |
+## Structure
+| Path | Contents |
 |---|---|
-| `Sources/App.swift`, `Shell.swift` | Arranque, navegación y mini reproductor |
-| `Sources/Home.swift`, `Browse.swift`, `Collection.swift`, `Settings.swift` | Pantallas |
-| `Sources/NowPlaying.swift` | Reproductor y sus estilos |
-| `Sources/Player.swift` | Motor de audio |
-| `Sources/Library.swift`, `Models.swift` | Biblioteca y datos |
-| `Sources/Lyrics.swift` | Letras |
-| `Sources/Components.swift`, `Theme.swift` | Elementos visuales compartidos |
-| `Resources/` | Icono, fuentes y licencias |
-| `project.yml` | Definición del proyecto ([XcodeGen](https://github.com/yonaskolb/XcodeGen)) |
+| `Sources/App.swift`, `Shell.swift` | Startup, navigation and mini player |
+| `Sources/Home.swift`, `Browse.swift`, `Collection.swift`, `Settings.swift` | Screens |
+| `Sources/NowPlaying.swift` | Player and its styles |
+| `Sources/Player.swift` | Audio engine |
+| `Sources/Library.swift`, `Models.swift` | Library and data |
+| `Sources/Lyrics.swift` | Lyrics |
+| `Sources/Components.swift`, `Theme.swift` | Shared visual elements |
+| `Resources/` | Icon, fonts and licenses |
+| `project.yml` | Project definition ([XcodeGen](https://github.com/yonaskolb/XcodeGen)) |
 
-## Compilar en un Mac
+## Building on a Mac
 ```sh
 brew install xcodegen
 xcodegen generate
 open RhythMuse.xcodeproj
 ```
 
-## Contribuir
-Haz un fork, crea una rama y abre un pull request. Cada cambio se compila automáticamente.
-No subas contraseñas, claves ni música.
+## Contributing
+Fork the repo, create a branch and open a pull request. Every change is built automatically.
+Do not upload passwords, keys or music.
 
-## Licencia
-[GPL-3.0](LICENSE). Fuente Inter bajo [SIL OFL 1.1](Resources/OFL-Inter.txt).
+## License
+[GPL-3.0](LICENSE). Inter font under [SIL OFL 1.1](Resources/OFL-Inter.txt).
