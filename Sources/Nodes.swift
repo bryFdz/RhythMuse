@@ -1,16 +1,17 @@
 import SwiftUI
 
-// A tiny flow editor: each node is one step against an HTTP JSON API.
-// Search -> (optional) Files -> (optional) Download into the library.
+// Each node is one step against an HTTP JSON API or a direct link.
+// Search -> (optional) Files -> (optional) Download into the library; Link -> Download.
 
 enum NodeKind: String, Codable, CaseIterable {
-    case search, files, download
+    case search, files, download, link
 
     var title: String {
         switch self {
         case .search: return tr("Búsqueda")
         case .files: return tr("Archivos")
         case .download: return tr("Descarga")
+        case .link: return tr("Enlace")
         }
     }
 
@@ -19,6 +20,7 @@ enum NodeKind: String, Codable, CaseIterable {
         case .search: return "magnifyingglass"
         case .files: return "doc.on.doc"
         case .download: return "arrow.down.circle"
+        case .link: return "link"
         }
     }
 }
@@ -41,6 +43,74 @@ struct FlowNode: Identifiable, Codable, Equatable {
     var x: Double = 20
     var y: Double = 20
     var next: UUID? = nil
+
+    var hasInput: Bool { kind == .files || kind == .download }
+    var hasOutput: Bool { kind != .download }
+    var canRun: Bool { kind == .search || kind == .link }
+
+    func accepts(_ target: NodeKind) -> Bool {
+        switch kind {
+        case .search: return target == .files || target == .download
+        case .files, .link: return target == .download
+        case .download: return false
+        }
+    }
+
+    // What would make this node fail, in words the user can act on.
+    func problems(in nodes: [FlowNode]) -> [String] {
+        var list: [String] = []
+        if kind != .download {
+            let sample = url.replacingOccurrences(of: "{query}", with: "a").replacingOccurrences(of: "{id}", with: "a")
+            if (try? FlowRunner.request(sample, headers: "")) == nil { list.append(tr("La dirección del nodo no es válida")) }
+        }
+        let target = nodes.first { $0.id == next }
+        if kind == .search {
+            if !url.contains("{query}") { list.append(tr("Falta {query} en la dirección: la búsqueda no usará lo que escribas")) }
+            if titlePath.isEmpty { list.append(tr("Falta la ruta del título")) }
+            if target?.kind == .files && idPath.isEmpty { list.append(tr("Falta la ruta del identificador")) }
+            if target?.kind == .download && audioPath.isEmpty { list.append(tr("Falta la ruta del audio")) }
+        }
+        if kind == .files {
+            if !url.contains("{id}") { list.append(tr("Falta {id} en la dirección")) }
+            if namePath.isEmpty { list.append(tr("Falta la ruta del nombre de archivo")) }
+            if !audioURL.contains("{name}") { list.append(tr("Falta {name} en la dirección del audio")) }
+            if target == nil { list.append(tr("Sin conectar a una descarga")) }
+        }
+        if kind == .link && target == nil { list.append(tr("Sin conectar a una descarga")) }
+        return list
+    }
+}
+
+extension FlowNode {
+    // Tolerates hand-written setups that only list the fields they use.
+    private enum Keys: String, CodingKey {
+        case id, kind, name, url, headers, listPath, idPath, titlePath, artistPath, audioPath, namePath, audioURL,
+             extensions, folder, x, y, next
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        let kind = try c.decode(NodeKind.self, forKey: .kind)
+        self.init(kind: kind, name: try c.decodeIfPresent(String.self, forKey: .name) ?? kind.title)
+        func text(_ key: Keys, _ fallback: String) throws -> String {
+            try c.decodeIfPresent(String.self, forKey: key) ?? fallback
+        }
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        url = try text(.url, "")
+        headers = try text(.headers, "")
+        listPath = try text(.listPath, "")
+        idPath = try text(.idPath, "")
+        titlePath = try text(.titlePath, "")
+        artistPath = try text(.artistPath, "")
+        audioPath = try text(.audioPath, "")
+        namePath = try text(.namePath, "")
+        audioURL = try text(.audioURL, "")
+        extensions = try text(.extensions, "mp3,m4a,flac")
+        folder = try text(.folder, "Downloads")
+        x = try c.decodeIfPresent(Double.self, forKey: .x) ?? 20
+        y = try c.decodeIfPresent(Double.self, forKey: .y) ?? 20
+        next = try c.decodeIfPresent(UUID.self, forKey: .next)
+    }
 }
 
 struct FlowItem: Identifiable {
@@ -52,7 +122,7 @@ struct FlowItem: Identifiable {
 }
 
 enum FlowError: LocalizedError {
-    case badURL, status(Int), noList(String), notAudio
+    case badURL, status(Int), noList(String), notAudio, unknownLink
 
     var errorDescription: String? {
         switch self {
@@ -60,6 +130,7 @@ enum FlowError: LocalizedError {
         case .status(let code): return trf("El servidor respondió con el error %d", code)
         case .noList(let path): return trf("No se encontró la lista «%@» en la respuesta", path)
         case .notAudio: return tr("El archivo no es un audio compatible")
+        case .unknownLink: return tr("El enlace no es un audio ni una API con resultados en JSON")
         }
     }
 }
@@ -147,18 +218,84 @@ enum FlowRunner {
         }
     }
 
+    static let mimeTypes = ["audio/mpeg": "mp3", "audio/mp3": "mp3", "audio/mp4": "m4a", "audio/x-m4a": "m4a",
+                            "audio/aac": "aac", "audio/flac": "flac", "audio/x-flac": "flac", "audio/wav": "wav",
+                            "audio/x-wav": "wav", "audio/aiff": "aiff", "audio/x-aiff": "aiff", "audio/x-caf": "caf"]
+
     // Returns the temporary file and the name it should have in the library.
     static func download(_ item: FlowItem, headers: String) async throws -> (URL, String) {
         guard let address = item.audio else { throw FlowError.badURL }
-        let ext = address.pathExtension.lowercased()
-        guard audioTypes.contains(ext) else { throw FlowError.notAudio }
         let (file, response) = try await URLSession.shared.download(for: request(address.absoluteString, headers: headers))
         try check(response)
+        var ext = address.pathExtension.lowercased()
+        if !audioTypes.contains(ext) {
+            ext = mimeTypes[response.mimeType?.lowercased() ?? ""]
+                ?? ((response.suggestedFilename ?? "") as NSString).pathExtension.lowercased()
+        }
+        guard audioTypes.contains(ext) else { throw FlowError.notAudio }
         let label = [item.artist, item.title].filter { !$0.isEmpty }.joined(separator: " - ")
         var clean = label.components(separatedBy: CharacterSet(charactersIn: "/\\:?%*|\"<>\n")).joined(separator: " ")
         clean = String(clean.drop(while: { $0 == "." || $0 == " " }).prefix(80))
         if clean.isEmpty { clean = "Track" }
         return (file, clean + "." + ext)
+    }
+
+    // MARK: Inspecting an unknown API
+
+    static func fetch(_ address: String, headers: String) async throws -> (Data, URLResponse) {
+        let (bytes, response) = try await URLSession.shared.data(for: request(address, headers: headers))
+        try check(response)
+        return (bytes, response)
+    }
+
+    // The longest array of objects in the response, which is almost always the result list.
+    static func findList(_ object: Any, _ path: String = "", depth: Int = 0) -> (path: String, items: [Any])? {
+        if let array = object as? [Any] { return array.first is [String: Any] ? (path, array) : nil }
+        guard depth < 5, let dictionary = object as? [String: Any] else { return nil }
+        return dictionary.keys.sorted().compactMap { key in
+            findList(dictionary[key]!, path.isEmpty ? key : path + "." + key, depth: depth + 1)
+        }.max { $0.items.count < $1.items.count }
+    }
+
+    // Every text or number field of one result, as dotted paths with their value.
+    static func fields(_ object: Any, _ path: String = "", depth: Int = 0) -> [(path: String, value: String)] {
+        if let dictionary = object as? [String: Any] {
+            guard depth < 4 else { return [] }
+            return dictionary.keys.sorted().flatMap { key in
+                fields(dictionary[key]!, path.isEmpty ? key : path + "." + key, depth: depth + 1)
+            }
+        }
+        if let array = object as? [Any] {
+            return array.first.map { fields($0, path + ".0", depth: depth + 1) } ?? []
+        }
+        if object is NSNull || path.isEmpty { return [] }
+        return [(path, "\(object)")]
+    }
+
+    static func guess(_ node: inout FlowNode, from entry: Any) {
+        let all = fields(entry)
+        func match(_ names: [String]) -> String {
+            for name in names {
+                if let found = all.first(where: { ($0.path.split(separator: ".").last.map(String.init) ?? "").lowercased() == name }) {
+                    return found.path
+                }
+            }
+            return ""
+        }
+        if node.kind == .files {
+            node.namePath = match(["name", "filename", "file", "path"])
+            return
+        }
+        node.idPath = match(["id", "identifier", "trackid", "uuid", "key"])
+        node.titlePath = match(["title", "trackname", "name", "track"])
+        node.artistPath = match(["artist", "artistname", "artist_name", "creator", "author", "uploader", "user"])
+        node.audioPath = all.first { field in
+            let value = field.value.lowercased()
+            guard value.hasPrefix("http") else { return false }
+            let last = field.path.lowercased()
+            return audioTypes.contains((URL(string: value)?.pathExtension ?? "")) || last.contains("preview")
+                || last.contains("audio") || last.contains("stream")
+        }?.path ?? ""
     }
 }
 
@@ -170,11 +307,13 @@ final class FlowStore: ObservableObject {
         .appendingPathComponent("nodes.json")
 
     init() {
-        if let bytes = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode([FlowNode].self, from: bytes) {
-            nodes = saved
-        } else {
-            addInternetArchive()
-        }
+        guard let bytes = try? Data(contentsOf: file),
+              let saved = try? JSONDecoder().decode([FlowNode].self, from: bytes) else { return }
+        // The first test build shipped an Internet Archive preset; remove it with its download node.
+        let old = saved.filter { $0.url.contains("archive.org/advancedsearch") || $0.url.contains("archive.org/metadata") }
+        let removed = Set(old.map(\.id)).union(saved.filter { $0.kind == .download && $0.folder == "Internet Archive" }.map(\.id))
+        nodes = saved.filter { !removed.contains($0.id) }
+        for i in nodes.indices where removed.contains(nodes[i].next ?? UUID()) { nodes[i].next = nil }
     }
 
     private func save() {
@@ -182,41 +321,42 @@ final class FlowStore: ObservableObject {
         try? JSONEncoder().encode(nodes).write(to: file, options: .atomic)
     }
 
-    private var freeRow: Double { (nodes.map(\.y).max() ?? -100) + 120 }
+    // Left edge of the free area under everything already on the canvas.
+    var freeRow: Double { (nodes.map(\.y).max() ?? -110) + 130 }
 
-    func add(_ kind: NodeKind) {
-        nodes.append(FlowNode(kind: kind, name: kind.title, x: 20, y: min(freeRow, 440)))
+    @discardableResult
+    func add(_ kind: NodeKind, at point: CGPoint? = nil) -> UUID {
+        let node = FlowNode(kind: kind, name: kind.title, x: Double(point?.x ?? 20), y: point.map { Double($0.y) } ?? freeRow)
+        nodes.append(node)
+        return node.id
+    }
+
+    func connect(_ from: UUID, to: UUID?) {
+        guard let i = nodes.firstIndex(where: { $0.id == from }) else { return }
+        nodes[i].next = to
+    }
+
+    func move(_ id: UUID, to point: CGPoint) {
+        guard let i = nodes.firstIndex(where: { $0.id == id }) else { return }
+        var moved = nodes[i]
+        moved.x = Double(point.x)
+        moved.y = Double(point.y)
+        nodes[i] = moved
+    }
+
+    func update(_ node: FlowNode) {
+        if let i = nodes.firstIndex(where: { $0.id == node.id }) { nodes[i] = node }
     }
 
     func remove(_ id: UUID) {
-        nodes.removeAll { $0.id == id }
-        for i in nodes.indices where nodes[i].next == id { nodes[i].next = nil }
-    }
-
-    func addInternetArchive() {
-        let row = nodes.isEmpty ? 10 : min(freeRow, 440)
-        var save = FlowNode(kind: .download, name: tr("Descarga"), x: 20, y: row + 220)
-        save.folder = "Internet Archive"
-        var files = FlowNode(kind: .files, name: tr("Archivos"), x: 130, y: row + 110)
-        files.url = "https://archive.org/metadata/{id}"
-        files.listPath = "files"
-        files.namePath = "name"
-        files.audioURL = "https://archive.org/download/{id}/{name}"
-        files.next = save.id
-        var search = FlowNode(kind: .search, name: "Internet Archive", x: 20, y: row)
-        search.url = "https://archive.org/advancedsearch.php?q={query}%20AND%20mediatype%3Aaudio"
-            + "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&rows=25&output=json"
-        search.listPath = "response.docs"
-        search.idPath = "identifier"
-        search.titlePath = "title"
-        search.artistPath = "creator"
-        search.next = files.id
-        nodes += [search, files, save]
+        var list = nodes.filter { $0.id != id }
+        for i in list.indices where list[i].next == id { list[i].next = nil }
+        nodes = list
     }
 
     func addPreviews() {
-        let row = nodes.isEmpty ? 10 : min(freeRow, 440)
-        var save = FlowNode(kind: .download, name: tr("Descarga"), x: 130, y: row + 110)
+        let row = nodes.isEmpty ? 20 : freeRow
+        var save = FlowNode(kind: .download, name: tr("Descarga"), x: 20, y: row + 140)
         save.folder = "Previews"
         var search = FlowNode(kind: .search, name: "iTunes 30 s", x: 20, y: row)
         search.url = "https://itunes.apple.com/search?term={query}&media=music&limit=25"
@@ -228,273 +368,79 @@ final class FlowStore: ObservableObject {
         search.next = save.id
         nodes += [search, save]
     }
-}
 
-// MARK: Screen
-
-struct NodesView: View {
-    @StateObject private var store = FlowStore()
-    @State private var editing: FlowNode? = nil
-    @State private var running: FlowNode? = nil
-    @State private var dragged: (id: UUID, offset: CGSize)? = nil
-
-    private let cardSize = CGSize(width: 190, height: 76)
-
-    var body: some View {
-        VStack(spacing: 10) {
-            HStack {
-                BackButton()
-                Text(tr("Nodos")).font(.inter(24, .heavy))
-                Spacer()
-                Menu {
-                    ForEach(NodeKind.allCases, id: \.self) { kind in
-                        Button { store.add(kind) } label: { Label(kind.title, systemImage: kind.icon) }
-                    }
-                    Divider()
-                    Button("Internet Archive") { store.addInternetArchive() }
-                    Button("iTunes 30 s") { store.addPreviews() }
-                } label: {
-                    CircleIcon(name: "plus")
-                }
-            }
-            Text(tr("Toca un nodo para editarlo y arrástralo para moverlo. Pulsa ▶ en un nodo de búsqueda."))
-                .font(.inter(12, .medium))
-                .foregroundStyle(Theme.dim)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            canvas
+    // Adds a setup shared as JSON. Ids are renewed so importing twice does not clash.
+    func importSetup(_ bytes: Data) -> Bool {
+        guard let incoming = try? JSONDecoder().decode([FlowNode].self, from: bytes), !incoming.isEmpty else { return false }
+        var ids: [UUID: UUID] = [:]
+        for node in incoming { ids[node.id] = UUID() }
+        let row = nodes.isEmpty ? 20 : freeRow
+        let top = incoming.map(\.y).min() ?? 0
+        nodes += incoming.map { node in
+            var copy = node
+            copy.id = ids[node.id] ?? UUID()
+            copy.next = node.next.flatMap { ids[$0] }
+            copy.y = node.y - top + row
+            return copy
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
-        .padding(.bottom, 160)
-        .background(Theme.background)
-        .sheet(item: $editing) { node in NodeEditor(store: store, node: node) }
-        .sheet(item: $running) { node in FlowRunView(nodes: store.nodes, start: node) }
+        return true
     }
 
-    private func position(_ node: FlowNode, in size: CGSize) -> CGPoint {
-        var x = CGFloat(node.x), y = CGFloat(node.y)
-        if let dragged, dragged.id == node.id {
-            x += dragged.offset.width
-            y += dragged.offset.height
+    // Headers usually hold API keys, so they are left out of what gets shared.
+    var exportText: String {
+        let clean = nodes.map { node -> FlowNode in
+            var copy = node
+            copy.headers = ""
+            return copy
         }
-        return CGPoint(x: min(max(x, 0), max(size.width - cardSize.width, 0)),
-                       y: min(max(y, 0), max(size.height - cardSize.height, 0)))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return (try? encoder.encode(clean)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
     }
 
-    private var canvas: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .topLeading) {
-                Path { path in
-                    for node in store.nodes {
-                        guard let next = node.next, let target = store.nodes.first(where: { $0.id == next }) else { continue }
-                        let a = position(node, in: geo.size), b = position(target, in: geo.size)
-                        let from = CGPoint(x: a.x + cardSize.width / 2, y: a.y + cardSize.height)
-                        let to = CGPoint(x: b.x + cardSize.width / 2, y: b.y)
-                        path.move(to: from)
-                        path.addCurve(to: to, control1: CGPoint(x: from.x, y: from.y + 40),
-                                      control2: CGPoint(x: to.x, y: to.y - 40))
-                    }
-                }
-                .stroke(.tint, lineWidth: 2)
-                ForEach(store.nodes) { node in
-                    card(node)
-                        .offset(x: position(node, in: geo.size).x, y: position(node, in: geo.size).y)
-                        .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                            .onChanged { dragged = (node.id, $0.translation) }
-                            .onEnded { value in
-                                dragged = (node.id, value.translation)
-                                let end = position(node, in: geo.size)
-                                dragged = nil
-                                if let i = store.nodes.firstIndex(where: { $0.id == node.id }) {
-                                    var moved = store.nodes[i]
-                                    moved.x = Double(end.x)
-                                    moved.y = Double(end.y)
-                                    store.nodes[i] = moved
-                                }
-                            })
-                }
-            }
+    // Takes any link: an audio file, a shared setup, or a JSON API.
+    func addLink(_ address: String) async throws -> String {
+        let clean = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = try FlowRunner.request(clean, headers: "")
+        let ext = URL(string: clean)?.pathExtension.lowercased() ?? ""
+        let row = nodes.isEmpty ? 20 : freeRow
+        let name = URL(string: clean)?.host ?? tr("Enlace")
+        if FlowRunner.audioTypes.contains(ext) {
+            let save = FlowNode(kind: .download, name: tr("Descarga"), x: 20, y: row + 140)
+            var link = FlowNode(kind: .link, name: (URL(string: clean)?.lastPathComponent ?? name), x: 20, y: row)
+            link.url = clean
+            link.next = save.id
+            nodes += [link, save]
+            return tr("Enlace de audio añadido")
         }
-        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .clipped()
+        let (bytes, response) = try await FlowRunner.fetch(clean.replacingOccurrences(of: "{query}", with: "love"), headers: "")
+        if importSetup(bytes) { return tr("Configuración importada") }
+        if let json = try? JSONSerialization.jsonObject(with: bytes), let found = FlowRunner.findList(json) {
+            var search = FlowNode(kind: .search, name: name, x: 20, y: row)
+            search.url = Self.withQuery(clean)
+            search.listPath = found.path
+            if let first = found.items.first { FlowRunner.guess(&search, from: first) }
+            let save = FlowNode(kind: .download, name: tr("Descarga"), x: 20, y: row + 140)
+            if !search.audioPath.isEmpty { search.next = save.id }
+            nodes += search.audioPath.isEmpty ? [search] : [search, save]
+            return tr("API añadida. Revisa los campos detectados.")
+        }
+        if response.mimeType?.hasPrefix("audio/") == true {
+            var link = FlowNode(kind: .link, name: name, x: 20, y: row)
+            link.url = clean
+            let save = FlowNode(kind: .download, name: tr("Descarga"), x: 20, y: row + 140)
+            link.next = save.id
+            nodes += [link, save]
+            return tr("Enlace de audio añadido")
+        }
+        throw FlowError.unknownLink
     }
 
-    private func card(_ node: FlowNode) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: node.kind.icon).foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(node.name).font(.inter(13, .bold)).lineLimit(1)
-                Text(node.kind.title).font(.inter(11, .medium)).foregroundStyle(Theme.dim)
-            }
-            Spacer(minLength: 0)
-            if node.kind == .search {
-                Button { running = node } label: {
-                    Image(systemName: "play.fill").frame(width: 34, height: 34)
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(width: cardSize.width, height: cardSize.height)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture { editing = node }
+    // Turns the search words already in a URL into the {query} placeholder.
+    static func withQuery(_ address: String) -> String {
+        guard !address.contains("{query}") else { return address }
+        let pattern = "([?&](q|query|term|search|s|keyword)=)[^&]*"
+        return address.replacingOccurrences(of: pattern, with: "$1{query}", options: [.regularExpression, .caseInsensitive])
     }
 }
 
-struct NodeEditor: View {
-    @ObservedObject var store: FlowStore
-    @State var node: FlowNode
-    @Environment(\.dismiss) private var dismiss
-
-    private var targets: [FlowNode] {
-        store.nodes.filter { other in
-            other.id != node.id && (node.kind == .search ? other.kind != .search : other.kind == .download)
-        }
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                TextField(tr("Nombre"), text: $node.name)
-                if node.kind == .search {
-                    field(tr("Dirección de la API (usa {query})"), $node.url)
-                    field(tr("Cabeceras (Nombre: valor)"), $node.headers)
-                    field(tr("Ruta de la lista"), $node.listPath)
-                    field(tr("Ruta del identificador"), $node.idPath)
-                    field(tr("Ruta del título"), $node.titlePath)
-                    field(tr("Ruta del artista"), $node.artistPath)
-                    field(tr("Ruta del audio (si la hay)"), $node.audioPath)
-                }
-                if node.kind == .files {
-                    field(tr("Dirección de la API (usa {id})"), $node.url)
-                    field(tr("Cabeceras (Nombre: valor)"), $node.headers)
-                    field(tr("Ruta de la lista"), $node.listPath)
-                    field(tr("Ruta del nombre de archivo"), $node.namePath)
-                    field(tr("Dirección del audio (usa {id} y {name})"), $node.audioURL)
-                    field(tr("Extensiones"), $node.extensions)
-                }
-                if node.kind == .download {
-                    field(tr("Carpeta dentro de Music"), $node.folder)
-                } else {
-                    Picker(tr("Conectar con"), selection: $node.next) {
-                        Text(tr("Ninguno")).tag(UUID?.none)
-                        ForEach(targets) { Text($0.name).tag(UUID?.some($0.id)) }
-                    }
-                }
-                Button(tr("Borrar nodo"), role: .destructive) {
-                    store.remove(node.id)
-                    dismiss()
-                }
-            }
-            .navigationTitle(node.kind.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                Button(tr("Guardar")) {
-                    if let i = store.nodes.firstIndex(where: { $0.id == node.id }) { store.nodes[i] = node }
-                    dismiss()
-                }
-            }
-        }
-    }
-
-    private func field(_ label: String, _ text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            TextField("", text: text, axis: .vertical)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-        }
-    }
-}
-
-struct FlowRunView: View {
-    let nodes: [FlowNode]
-    let start: FlowNode
-    @EnvironmentObject var library: Library
-    @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
-    @State private var results: [FlowItem] = []
-    @State private var fileList: [FlowItem]? = nil
-    @State private var busy = false
-    @State private var message = ""
-    @State private var saved: Set<UUID> = []
-
-    private func node(_ id: UUID?) -> FlowNode? { nodes.first { $0.id == id } }
-    private var filesNode: FlowNode? { node(start.next).flatMap { $0.kind == .files ? $0 : nil } }
-    private var downloadNode: FlowNode? {
-        let after = node(filesNode?.next ?? start.next)
-        return after?.kind == .download ? after : nil
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if fileList == nil {
-                    TextField(tr("Buscar"), text: $query)
-                        .submitLabel(.search)
-                        .onSubmit { work { results = try await FlowRunner.search(start, query: query) } }
-                } else {
-                    Button(tr("Volver a los resultados")) { fileList = nil; message = "" }
-                }
-                if busy { ProgressView() }
-                if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.secondary) }
-                ForEach(fileList ?? results) { item in row(item) }
-            }
-            .navigationTitle(start.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button(tr("Cerrar")) { dismiss() } }
-        }
-    }
-
-    private func row(_ item: FlowItem) -> some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text(item.title.isEmpty ? item.key : item.title).lineLimit(2)
-                if !item.artist.isEmpty { Text(item.artist).font(.caption).foregroundStyle(.secondary) }
-            }
-            Spacer()
-            if fileList == nil, let files = filesNode {
-                Button {
-                    work {
-                        let found = try await FlowRunner.files(files, of: item)
-                        fileList = found
-                        if found.isEmpty { message = tr("Sin resultados") }
-                    }
-                } label: { Image(systemName: "chevron.right") }
-                .buttonStyle(.borderless)
-            } else if let target = downloadNode, item.audio != nil {
-                Button { work { try await keep(item, in: target) } } label: {
-                    Image(systemName: saved.contains(item.id) ? "checkmark.circle.fill" : "arrow.down.circle")
-                }
-                .buttonStyle(.borderless)
-                .disabled(saved.contains(item.id))
-            }
-        }
-        .disabled(busy)
-    }
-
-    private func keep(_ item: FlowItem, in target: FlowNode) async throws {
-        let (temporary, name) = try await FlowRunner.download(item, headers: filesNode?.headers ?? start.headers)
-        let safeFolder = target.folder.components(separatedBy: CharacterSet(charactersIn: "/\\:"))
-            .joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        let folder = safeFolder.isEmpty ? library.musicRoot
-            : library.musicRoot.appendingPathComponent(safeFolder, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let destination = folder.appendingPathComponent(name)
-        if !FileManager.default.fileExists(atPath: destination.path) {
-            try FileManager.default.moveItem(at: temporary, to: destination)
-        }
-        await library.scan()
-        saved.insert(item.id)
-    }
-
-    private func work(_ job: @escaping () async throws -> Void) {
-        guard !busy else { return }
-        busy = true
-        message = ""
-        Task { @MainActor in
-            do { try await job() } catch { message = error.localizedDescription }
-            busy = false
-        }
-    }
-}

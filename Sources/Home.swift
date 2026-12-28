@@ -18,6 +18,7 @@ struct HomeView: View {
             Text(tr("Música, con estilo")).font(.inter(16, .medium)).foregroundStyle(Theme.dim)
             if library.scanning { ProgressView() }
             ImportCard().padding(.top, 20)
+            chartsLink
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -33,6 +34,7 @@ struct HomeView: View {
                     HeroView(track: hero, label: top.isEmpty ? tr("Recién añadida") : tr("En repetición"),
                              queue: top.isEmpty ? added : top)
                 }
+                chartsLink.padding(.horizontal, 20)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle(title: tr("Escuchado recientemente"), route: .history).padding(.horizontal, 20)
                     shelf(recent, liked: true)
@@ -54,6 +56,20 @@ struct HomeView: View {
             .padding(.bottom, 170)
         }
         .ignoresSafeArea(edges: .top)
+    }
+
+    private var chartsLink: some View {
+        NavigationLink(value: Route.charts) {
+            Card {
+                HStack(spacing: 12) {
+                    Image(systemName: "chart.bar.fill").foregroundStyle(.tint)
+                    Text(tr("Éxitos del momento")).font(.inter(15, .bold)).foregroundStyle(.white)
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(Theme.dim)
+                }
+            }
+        }
+        .buttonStyle(PressStyle())
     }
 
     private func shelf(_ tracks: [Track], liked: Bool) -> some View {

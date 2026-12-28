@@ -83,7 +83,8 @@ struct NowPlayingView: View {
             .padding(.bottom, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(.white)
-            .background { backdrop(track) }
+            .tilt(interfaceTilt)
+            .background { backdrop(track).tilt(backdropTilt, scale: backdropTilt == 0 ? 1 : 1.1).ignoresSafeArea() }
             .offset(y: dragDown)
             .task(id: "\(track.id)#\(library.revision)") {
                 if lyricsTrack != track.id {
@@ -104,6 +105,24 @@ struct NowPlayingView: View {
         }
     }
 
+    // MARK: Profundidad
+
+    // Flagship and Poster: the background follows the phone and the interface goes the other way.
+    // Classic and Turntable: everything goes the other way together. Lyrics: still.
+    private var backdropTilt: CGFloat {
+        guard page == .main else { return 0 }
+        switch style {
+        case .flagship, .poster: return TiltSensor.depth
+        case .classic, .turntable: return -9
+        case .lyrics: return 0
+        }
+    }
+
+    private var interfaceTilt: CGFloat {
+        guard page == .main, style != .lyrics else { return 0 }
+        return -9
+    }
+
     // MARK: Fondo
 
     private func backdrop(_ track: Track) -> some View {
@@ -115,7 +134,7 @@ struct NowPlayingView: View {
                 .overlay(Color.black.opacity(0.45))
             LinearGradient(colors: [.clear, palette.dark.opacity(0.8)], startPoint: .center, endPoint: .bottom)
             if page == .main && (style == .flagship || style == .poster) {
-                fullCover(track).tilt(scale: 1.08)
+                fullCover(track)
             }
         }
         .ignoresSafeArea()
@@ -209,9 +228,8 @@ struct NowPlayingView: View {
                     .animation(.spring(response: 0.5, dampingFraction: 0.6), value: player.isPlaying)
                     .frame(width: geo.size.width, height: geo.size.height)
             }
-            .tilt()
         case .turntable:
-            Turntable(id: track.id, playing: player.isPlaying).tilt()
+            Turntable(id: track.id, playing: player.isPlaying)
         case .poster:
             Text(track.title.uppercased())
                 .font(.inter(54, .heavy))

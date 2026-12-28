@@ -104,6 +104,7 @@ struct RouteView: View {
         case .customize: CustomizeView()
         case .storage: StorageView()
         case .nodes: NodesView()
+        case .charts: ChartsView()
         default: CollectionView(route: route)
         }
     }
