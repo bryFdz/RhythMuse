@@ -23,7 +23,9 @@ Use the **+** button in Library, or copy files to Files > On My iPhone > RhythMu
 
 Formats: mp3, m4a, aac, flac, wav, aiff and caf. ogg and opus are not supported.
 
-To add lyrics, place a `.lrc` file with the same name next to the song.
+Files are organized in two folders inside the app's folder in the Files app: `Music` (songs) and `Lyrics`. `Lyrics` mirrors the folders of `Music`, so the lyrics of `Music/Rock/song.mp3` are `Lyrics/Rock/song.lrc`. Anything copied outside those folders is moved into place the next time the app is opened.
+
+In song lists, swipe right to play next and swipe left to add or remove a favorite. Long-press a song and choose Select to act on several at once.
 
 ## Structure
 | Path | Contents |

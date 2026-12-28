@@ -66,6 +66,7 @@ final class Library: ObservableObject {
     private var byID: [String: Track] = [:]
     private var rawByID: [String: Track] = [:]     // etiquetas tal como vienen en el archivo
     private var rescanRequested = false
+    private var scanTask: Task<Void, Never>?
     private let imageCache = NSCache<NSString, UIImage>()
     private var withoutArt: Set<String> = []
     private var palettes: [String: Palette] = [:]
@@ -90,9 +91,9 @@ final class Library: ObservableObject {
 
     func track(_ id: String) -> Track? { byID[id] }
     func tracks(_ ids: [String]) -> [Track] { ids.compactMap { byID[$0] } }
-    func url(for track: Track) -> URL { documents.appendingPathComponent(track.id) }
+    func url(for track: Track) -> URL { musicRoot.appendingPathComponent(track.id) }
     func lyricsURL(for track: Track) -> URL {
-        url(for: track).deletingPathExtension().appendingPathExtension("lrc")
+        lyricsRoot.appendingPathComponent(track.id).deletingPathExtension().appendingPathExtension("lrc")
     }
 
     var favorites: [Track] { tracks.filter { data.favorites.contains($0.id) } }
@@ -148,6 +149,20 @@ final class Library: ObservableObject {
 
     private var customDir: URL { support.appendingPathComponent("covers") }
 
+    // Files app layout: Documents/Music holds the songs and Documents/Lyrics mirrors its folders.
+    // A track id is its path inside Music, so ids match the ones saved before this layout.
+    var musicRoot: URL { documents.appendingPathComponent("Music", isDirectory: true) }
+    var lyricsRoot: URL { documents.appendingPathComponent("Lyrics", isDirectory: true) }
+
+    private func lyricsDestination(forMusic url: URL) -> URL {
+        lyricsRoot.appendingPathComponent(relativePath(url)).deletingPathExtension().appendingPathExtension("lrc")
+    }
+
+    private func writeLyricsFile(_ bytes: Data, to target: URL) {
+        try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? bytes.write(to: target, options: .atomic)
+    }
+
     private func fileName(_ id: String) -> String {
         SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined() + ".jpg"
     }
@@ -202,15 +217,29 @@ final class Library: ObservableObject {
 
     // MARK: Escaneo e importación
 
+    // If a scan is already running, ask for another pass and wait for it, so the caller
+    // (import, pull to refresh) knows the new files are listed when this returns.
     func scan(force: Bool = false) async {
-        if scanning { rescanRequested = true; return }
+        if let running = scanTask {
+            rescanRequested = true
+            await running.value
+            return
+        }
+        let task = Task { await self.runScan(force: force) }
+        scanTask = task
+        await task.value
+    }
+
+    private func runScan(force: Bool) async {
         scanning = true
-        defer { scanning = false }
+        // Cleared in the same turn the scan ends, so a request arriving right after is not lost.
+        defer { scanning = false; scanTask = nil }
+        organizeFiles()
         var forceRead = force || UserDefaults.standard.integer(forKey: "schema") < Library.schema
         repeat {
             rescanRequested = false
             var found: [Track] = []
-            for url in audioFiles(in: documents) {
+            for url in audioFiles(in: musicRoot) {
                 let id = relativePath(url)
                 if !forceRead, let known = rawByID[id] {
                     found.append(known)
@@ -220,12 +249,116 @@ final class Library: ObservableObject {
                     found.append(track)
                 }
             }
-            forgetImages()
-            setTracks(found)
+            let changed = forceRead || Set(found.map(\.id)) != Set(rawByID.keys)
+            if changed {
+                forgetImages()
+                setTracks(found)
+            }
             forceRead = false
         } while rescanRequested
         UserDefaults.standard.set(Library.schema, forKey: "schema")
         saveLibrary()
+    }
+
+    // MARK: File layout
+
+    // Runs before every scan: moves whatever was dropped outside Music/Lyrics into place.
+    // Nothing is overwritten with different content; clashes get a numbered name.
+    private func organizeFiles() {
+        migrateLayoutIfNeeded()
+        for folder in [musicRoot, lyricsRoot] {
+            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        // Loose items at the top level (copied with the Files app) and iOS's Inbox.
+        for item in contents(of: documents) where !["Music", "Lyrics"].contains(item.lastPathComponent) {
+            if item.lastPathComponent == "Inbox" {
+                for inner in contents(of: item) { file(inner, into: musicRoot.appendingPathComponent(inner.lastPathComponent)) }
+            } else {
+                file(item, into: musicRoot.appendingPathComponent(item.lastPathComponent))
+            }
+        }
+        // Lyrics left next to a song.
+        for url in files(in: musicRoot) where url.pathExtension.lowercased() == "lrc" {
+            placeLyrics(url, at: lyricsDestination(forMusic: url))
+        }
+    }
+
+    // One time only: a user folder called Music or Lyrics must end up inside the new Music folder,
+    // so the ids of the songs in it ("Music/song.mp3") stay the same.
+    private func migrateLayoutIfNeeded() {
+        guard !UserDefaults.standard.bool(forKey: "layoutMigrated") else { return }
+        var parked: [(URL, String)] = []
+        for name in ["Music", "Lyrics"] {
+            let folder = documents.appendingPathComponent(name, isDirectory: true)
+            guard files(in: folder).contains(where: { Library.audioExtensions.contains($0.pathExtension.lowercased()) })
+            else { continue }
+            let temporary = documents.appendingPathComponent("migrating-" + name, isDirectory: true)
+            if (try? fm.moveItem(at: folder, to: temporary)) != nil { parked.append((temporary, name)) }
+        }
+        try? fm.createDirectory(at: musicRoot, withIntermediateDirectories: true)
+        for (temporary, name) in parked {
+            try? fm.moveItem(at: temporary, to: musicRoot.appendingPathComponent(name, isDirectory: true))
+        }
+        UserDefaults.standard.set(true, forKey: "layoutMigrated")
+    }
+
+    // Moves a file or folder into the Music tree, merging folders. Files that are neither
+    // audio nor lyrics stay where they are.
+    private func file(_ source: URL, into target: URL) {
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: source.path, isDirectory: &isDir) else { return }
+        if isDir.boolValue {
+            for inner in contents(of: source) { file(inner, into: target.appendingPathComponent(inner.lastPathComponent)) }
+            if (try? fm.contentsOfDirectory(atPath: source.path))?.isEmpty == true { try? fm.removeItem(at: source) }
+            return
+        }
+        let ext = source.pathExtension.lowercased()
+        if ext == "lrc" {
+            placeLyrics(source, at: lyricsDestination(forMusic: target))
+        } else if Library.audioExtensions.contains(ext) {
+            try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.contentsEqual(atPath: source.path, andPath: target.path) {
+                try? fm.removeItem(at: source)      // exact copy already in the library
+            } else {
+                try? fm.moveItem(at: source, to: freeName(for: target))
+            }
+        }
+    }
+
+    // A newer .lrc replaces the old one, because copying it again means the user wants it.
+    private func placeLyrics(_ source: URL, at target: URL) {
+        try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fm.fileExists(atPath: target.path) {
+            guard modified(source) > modified(target) else { return }
+            try? fm.removeItem(at: target)
+        }
+        try? fm.moveItem(at: source, to: target)
+    }
+
+    private func modified(_ url: URL) -> Date {
+        (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+    }
+
+    private func freeName(for url: URL) -> URL {
+        var candidate = url
+        var number = 2
+        while fm.fileExists(atPath: candidate.path) {
+            let name = url.deletingPathExtension().lastPathComponent + " \(number)"
+            candidate = url.deletingLastPathComponent().appendingPathComponent(name).appendingPathExtension(url.pathExtension)
+            number += 1
+        }
+        return candidate
+    }
+
+    private func contents(of folder: URL) -> [URL] {
+        (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+    }
+
+    private func files(in folder: URL) -> [URL] {
+        guard let walker = fm.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey],
+                                         options: [.skipsHiddenFiles]) else { return [] }
+        return walker.compactMap { $0 as? URL }
+            .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true }
     }
 
     func importFiles(_ urls: [URL]) async {
@@ -234,7 +367,7 @@ final class Library: ObservableObject {
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             var isDir: ObjCBool = false
             fm.fileExists(atPath: url.path, isDirectory: &isDir)
-            let destination = documents.appendingPathComponent(url.lastPathComponent)
+            let destination = musicRoot.appendingPathComponent(url.lastPathComponent)
             if isDir.boolValue {
                 copyFolder(url, to: destination)
             } else {
@@ -261,22 +394,24 @@ final class Library: ObservableObject {
     private func copyIfMissing(_ source: URL, to destination: URL) {
         let ext = source.pathExtension.lowercased()
         guard Library.audioExtensions.contains(ext) || ext == "lrc" else { return }
-        if !fm.fileExists(atPath: destination.path) {
-            try? fm.copyItem(at: source, to: destination)
+        let target = ext == "lrc" ? lyricsDestination(forMusic: destination) : destination
+        try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: target.path) {
+            try? fm.copyItem(at: source, to: target)
         }
     }
 
-    // Copia un .lrc elegido a mano junto a la canción.
+    // Copies a hand-picked .lrc into the Lyrics folder.
     func setLyrics(from source: URL, for track: Track) {
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
         guard let bytes = try? Data(contentsOf: source) else { return }
-        try? bytes.write(to: lyricsURL(for: track), options: .atomic)
+        writeLyricsFile(bytes, to: lyricsURL(for: track))
         revision += 1
     }
 
     func saveLyrics(_ text: String, for track: Track) {
-        try? text.write(to: lyricsURL(for: track), atomically: true, encoding: .utf8)
+        writeLyricsFile(Data(text.utf8), to: lyricsURL(for: track))
         revision += 1
     }
 
@@ -288,7 +423,7 @@ final class Library: ObservableObject {
     }
 
     private func relativePath(_ url: URL) -> String {
-        let base = documents.resolvingSymlinksInPath().pathComponents.count
+        let base = musicRoot.resolvingSymlinksInPath().pathComponents.count
         return url.resolvingSymlinksInPath().pathComponents.dropFirst(base).joined(separator: "/")
     }
 
@@ -370,18 +505,49 @@ final class Library: ObservableObject {
 
     private func saveLibrary() { save(Array(rawByID.values), "library.json") }
 
-    func delete(_ track: Track) {
-        try? fm.removeItem(at: url(for: track))
-        try? fm.removeItem(at: artURL(track.id))
-        try? fm.removeItem(at: customURL(track.id))
-        data.edits[track.id] = nil
+    func delete(_ list: [Track]) {
+        let ids = Set(list.map(\.id))
+        let remaining = rawByID.values.filter { !ids.contains($0.id) }
+        // A .lrc shared with a song that stays (same name, other format) is kept.
+        let stillUsed = Set(remaining.map { lyricsURL(for: $0) })
+        for track in list {
+            try? fm.removeItem(at: url(for: track))
+            try? fm.removeItem(at: artURL(track.id))
+            try? fm.removeItem(at: customURL(track.id))
+            if !stillUsed.contains(lyricsURL(for: track)) { try? fm.removeItem(at: lyricsURL(for: track)) }
+        }
         forgetImages()
-        setTracks(rawByID.values.filter { $0.id != track.id })
-        data.favorites.remove(track.id)
-        data.history.removeAll { $0 == track.id }
-        data.playCounts[track.id] = nil
-        for i in data.playlists.indices { data.playlists[i].trackIDs.removeAll { $0 == track.id } }
+        setTracks(remaining)
+        var updated = data
+        updated.favorites.subtract(ids)
+        updated.history.removeAll { ids.contains($0) }
+        for id in ids {
+            updated.playCounts[id] = nil
+            updated.edits[id] = nil
+        }
+        for i in updated.playlists.indices { updated.playlists[i].trackIDs.removeAll { ids.contains($0) } }
+        data = updated
         saveLibrary()
+        saveUserData()
+    }
+
+    // MARK: Batch actions
+
+    func setFavorite(_ ids: [String], _ favorite: Bool) {
+        if favorite { data.favorites.formUnion(ids) } else { data.favorites.subtract(ids) }
+        saveUserData()
+    }
+
+    func add(_ ids: [String], to playlistID: UUID) {
+        guard let i = data.playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        let present = Set(data.playlists[i].trackIDs)
+        data.playlists[i].trackIDs += ids.filter { !present.contains($0) }
+        saveUserData()
+    }
+
+    func remove(_ ids: Set<String>, from playlistID: UUID) {
+        guard let i = data.playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        data.playlists[i].trackIDs.removeAll { ids.contains($0) }
         saveUserData()
     }
 
@@ -404,11 +570,11 @@ final class Library: ObservableObject {
         saveUserData()
     }
 
-    func createPlaylist(_ name: String, with trackID: String? = nil) {
+    func createPlaylist(_ name: String, with trackIDs: [String] = []) {
         let clean = name.trimmingCharacters(in: .whitespaces)
         guard !clean.isEmpty else { return }
         var list = Playlist(name: clean)
-        if let trackID { list.trackIDs = [trackID] }
+        list.trackIDs = trackIDs
         data.playlists.append(list)
         saveUserData()
     }
@@ -422,13 +588,6 @@ final class Library: ObservableObject {
 
     func deletePlaylist(_ id: UUID) {
         data.playlists.removeAll { $0.id == id }
-        saveUserData()
-    }
-
-    func add(_ trackID: String, to playlistID: UUID) {
-        guard let i = data.playlists.firstIndex(where: { $0.id == playlistID }),
-              !data.playlists[i].trackIDs.contains(trackID) else { return }
-        data.playlists[i].trackIDs.append(trackID)
         saveUserData()
     }
 
@@ -510,7 +669,7 @@ final class Library: ObservableObject {
         for (id, text) in backup.lyrics {
             guard let track = byID[match(id)] else { continue }
             let target = lyricsURL(for: track)
-            if !fm.fileExists(atPath: target.path) { try? text.write(to: target, atomically: true, encoding: .utf8) }
+            if !fm.fileExists(atPath: target.path) { writeLyricsFile(Data(text.utf8), to: target) }
         }
         publishTracks()
         forgetImages()

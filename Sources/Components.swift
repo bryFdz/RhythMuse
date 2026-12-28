@@ -171,8 +171,14 @@ struct TrackMenu: View {
     @EnvironmentObject var ui: UIState
     let track: Track
     var playlistID: UUID? = nil
+    var scope: [String]? = nil      // set in song lists, enables "Select"
 
     var body: some View {
+        if let scope {
+            Button { ui.selection = TrackSelection(ids: [track.id], scope: scope, playlistID: playlistID) } label: {
+                Label(tr("Seleccionar"), systemImage: "checkmark.circle")
+            }
+        }
         Button { player.playNext(track.id) } label: { Label(tr("Reproducir a continuación"), systemImage: "text.insert") }
         Button { player.addToQueue(track.id) } label: { Label(tr("Añadir a la cola"), systemImage: "text.append") }
         Button { library.toggleFavorite(track.id) } label: {
@@ -180,7 +186,7 @@ struct TrackMenu: View {
                   systemImage: library.isFavorite(track.id) ? "heart.slash" : "heart")
         }
         Button { ui.editing = track } label: { Label(tr("Editar información"), systemImage: "pencil") }
-        Button { ui.addToPlaylist = track } label: { Label(tr("Añadir a una lista"), systemImage: "plus.circle") }
+        Button { ui.addToPlaylist = TrackBatch(trackIDs: [track.id]) } label: { Label(tr("Añadir a una lista"), systemImage: "plus.circle") }
         Button { ui.go(to: .album(track.album)) } label: { Label(tr("Ir al álbum"), systemImage: "square.stack") }
         Button { ui.go(to: .artist(track.artist)) } label: { Label(tr("Ir al artista"), systemImage: "music.mic") }
         if let playlistID {
@@ -188,24 +194,67 @@ struct TrackMenu: View {
                 Label(tr("Quitar de esta lista"), systemImage: "minus.circle")
             }
         }
-        Button(role: .destructive) { ui.toDelete = track } label: { Label(tr("Borrar archivo"), systemImage: "trash") }
+        Button(role: .destructive) { ui.toDelete = [track] } label: { Label(tr("Borrar archivo"), systemImage: "trash") }
     }
 }
 
 struct TrackRow: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var player: Player
+    @EnvironmentObject var ui: UIState
     let track: Track
     var number: Int? = nil
     var playlistID: UUID? = nil
+    var scope: [String] = []
     let action: () -> Void
 
+    // Swipe right: play next. Swipe left: favorite.
+    @GestureState var drag: (horizontal: Bool?, width: CGFloat) = (nil, 0)
+    let threshold: CGFloat = 72
+
     var body: some View {
+        if let selection = ui.selection {
+            HStack(spacing: 12) {
+                Image(systemName: selection.ids.contains(track.id) ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22))
+                    .foregroundStyle(selection.ids.contains(track.id) ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.dim))
+                info
+            }
+            .onTapGesture { ui.selection?.toggle(track.id) }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(selection.ids.contains(track.id) ? [.isButton, .isSelected] : .isButton)
+        } else {
+            swipeable
+        }
+    }
+
+    private var swipeable: some View {
+        ZStack {
+            HStack {
+                swipeIcon("text.insert", active: drag.width >= threshold)
+                    .opacity(drag.width > 0 ? 1 : 0)
+                Spacer()
+                swipeIcon(library.isFavorite(track.id) ? "heart.slash.fill" : "heart.fill",
+                          active: drag.width <= -threshold)
+                    .opacity(drag.width < 0 ? 1 : 0)
+            }
+            row.offset(x: drag.width)
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: drag.width == 0)
+        .simultaneousGesture(swipe)
+        .contextMenu { TrackMenu(track: track, playlistID: playlistID, scope: scope) }
+    }
+
+    private var row: some View {
         HStack(spacing: 12) {
-            Button(action: action) { info }
-                .buttonStyle(.plain)
+            // A tap gesture, not a Button: a Button would still fire at the end of a swipe.
+            info
+                .onTapGesture(perform: action)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(named: Text(tr("Reproducir a continuación"))) { player.playNext(track.id) }
             Menu {
-                TrackMenu(track: track, playlistID: playlistID)
+                TrackMenu(track: track, playlistID: playlistID, scope: scope)
             } label: {
                 Image(systemName: "ellipsis")
                     .foregroundStyle(.white)
@@ -213,7 +262,33 @@ struct TrackRow: View {
                     .contentShape(Rectangle())
             }
         }
-        .contextMenu { TrackMenu(track: track, playlistID: playlistID) }
+    }
+
+    private func swipeIcon(_ name: String, active: Bool) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 18, weight: .bold))
+            .foregroundStyle(active ? AnyShapeStyle(Color.black) : AnyShapeStyle(.tint))
+            .frame(width: 44, height: 44)
+            .background(active ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.card), in: Circle())
+    }
+
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 20, coordinateSpace: .global)
+            .updating($drag) { value, state, _ in
+                // The direction is decided once, so vertical scrolling never drags the row.
+                if state.horizontal == nil {
+                    state.horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.5
+                        && value.startLocation.x > 32      // left edge is the back gesture
+                }
+                if state.horizontal == true { state.width = min(max(value.translation.width, -110), 110) }
+            }
+            .onEnded { value in
+                let width = value.translation.width
+                guard value.startLocation.x > 32, abs(width) >= threshold,
+                      abs(width) > abs(value.translation.height) * 1.5 else { return }
+                if width > 0 { player.playNext(track.id) } else { library.toggleFavorite(track.id) }
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            }
     }
 
     private var info: some View {

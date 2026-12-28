@@ -16,7 +16,11 @@ struct RootView: View {
                     .allowsHitTesting(ui.tab == tab)
                     .accessibilityHidden(ui.tab != tab)
             }
-            BottomBars()
+            if ui.selection != nil {
+                SelectionBar()
+            } else {
+                BottomBars()
+            }
             if ui.showPlayer && player.current != nil {
                 NowPlayingView()
                     .transition(.move(edge: .bottom))
@@ -38,13 +42,20 @@ struct RootView: View {
             }
         }
         .confirmationDialog(tr("¿Borrar del teléfono?"),
-                            isPresented: Binding(get: { ui.toDelete != nil }, set: { if !$0 { ui.toDelete = nil } }),
-                            titleVisibility: .visible, presenting: ui.toDelete) { track in
-            Button(trf("Borrar %@", track.title), role: .destructive) { player.removeFromLibrary(track) }
+                            isPresented: Binding(get: { !ui.toDelete.isEmpty }, set: { if !$0 { ui.toDelete = [] } }),
+                            titleVisibility: .visible, presenting: ui.toDelete) { list in
+            Button(list.count == 1 ? trf("Borrar %@", list.first?.title ?? "") : trf("Borrar %d canciones", list.count),
+                   role: .destructive) {
+                player.removeFromLibrary(list)
+                ui.selection = nil
+            }
         }
-        .sheet(item: $ui.addToPlaylist) { track in
-            AddToPlaylistSheet(track: track)
+        .sheet(item: $ui.addToPlaylist) { batch in
+            AddToPlaylistSheet(trackIDs: batch.trackIDs)
+                .environmentObject(library)
+                .environmentObject(ui)
         }
+        .onChange(of: ui.tab) { _ in ui.selection = nil }
     }
 }
 
@@ -62,6 +73,7 @@ struct TabStack: View {
                         .toolbar(.hidden, for: .navigationBar)
                 }
         }
+        .onChange(of: path) { _ in ui.selection = nil }
         .onChange(of: ui.pending) { route in
             guard let route, ui.tab == tab else { return }
             path.append(route)
@@ -189,8 +201,9 @@ struct MiniPlayer: View {
 
 struct AddToPlaylistSheet: View {
     @EnvironmentObject var library: Library
+    @EnvironmentObject var ui: UIState
     @Environment(\.dismiss) private var dismiss
-    let track: Track
+    let trackIDs: [String]
     @State private var name = ""
 
     var body: some View {
@@ -200,8 +213,8 @@ struct AddToPlaylistSheet: View {
                     HStack {
                         TextField(tr("Nombre"), text: $name)
                         Button(tr("Crear")) {
-                            library.createPlaylist(name, with: track.id)
-                            dismiss()
+                            library.createPlaylist(name, with: trackIDs)
+                            finish()
                         }
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
@@ -209,8 +222,8 @@ struct AddToPlaylistSheet: View {
                 Section(tr("Tus listas")) {
                     ForEach(library.data.playlists) { list in
                         Button(list.name) {
-                            library.add(track.id, to: list.id)
-                            dismiss()
+                            library.add(trackIDs, to: list.id)
+                            finish()
                         }
                     }
                 }
@@ -220,5 +233,67 @@ struct AddToPlaylistSheet: View {
             .toolbar { Button(tr("Cerrar")) { dismiss() } }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func finish() {
+        ui.selection = nil
+        dismiss()
+    }
+}
+
+// Replaces the bottom bars while songs are selected.
+struct SelectionBar: View {
+    @EnvironmentObject var library: Library
+    @EnvironmentObject var player: Player
+    @EnvironmentObject var ui: UIState
+
+    var body: some View {
+        let selection = ui.selection ?? TrackSelection(ids: [], scope: [])
+        let ids = selection.ordered
+        let allFavorite = !ids.isEmpty && ids.allSatisfy { library.isFavorite($0) }
+        return VStack(spacing: 10) {
+            HStack {
+                Button(tr("Cancelar")) { ui.selection = nil }
+                Spacer()
+                Text(songCount(ids.count)).font(.inter(14, .bold))
+                Spacer()
+                Button(tr("Todas")) { ui.selection?.ids.formUnion(selection.scope) }
+            }
+            .font(.inter(14, .semibold))
+            HStack(spacing: 0) {
+                action("text.insert", "Siguiente") { player.playNext(ids); ui.selection = nil }
+                action("text.append", "A la cola") { player.addToQueue(ids); ui.selection = nil }
+                action(allFavorite ? "heart.slash" : "heart", "Favorito") {
+                    library.setFavorite(ids, !allFavorite)
+                    ui.selection = nil
+                }
+                action("plus.circle", "Lista") { ui.addToPlaylist = TrackBatch(trackIDs: ids) }
+                if let playlistID = selection.playlistID {
+                    action("minus.circle", "Quitar") {
+                        library.remove(selection.ids, from: playlistID)
+                        ui.selection = nil
+                    }
+                }
+                action("trash", "Borrar") { ui.toDelete = library.tracks(ids) }
+            }
+            .disabled(ids.isEmpty)
+        }
+        .foregroundStyle(.white)
+        .padding(14)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 2)
+    }
+
+    private func action(_ icon: String, _ label: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 19)).frame(height: 24)
+                Text(tr(label)).font(.inter(10, .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
     }
 }

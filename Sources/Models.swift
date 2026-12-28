@@ -86,6 +86,28 @@ enum Route: Hashable {
     case audioLab, equalizer, customize, storage
 }
 
+// Tracks waiting to be added to a playlist.
+struct TrackBatch: Identifiable {
+    let id = UUID()
+    let trackIDs: [String]
+}
+
+// Multiple selection in a song list. `scope` is the list it started in, for "Select all".
+struct TrackSelection {
+    var ids: Set<String>
+    let scope: [String]
+    var playlistID: UUID? = nil
+
+    // In list order; anything outside the list goes last.
+    var ordered: [String] {
+        scope.filter { ids.contains($0) } + ids.subtracting(scope).sorted()
+    }
+
+    mutating func toggle(_ id: String) {
+        if ids.remove(id) == nil { ids.insert(id) }
+    }
+}
+
 enum AppTab: Int, CaseIterable {
     case home, search, library, settings
 }
@@ -95,8 +117,9 @@ final class UIState: ObservableObject {
     @Published var tab: AppTab = .home
     @Published var showPlayer = false
     @Published var importing = false
-    @Published var toDelete: Track? = nil
-    @Published var addToPlaylist: Track? = nil
+    @Published var toDelete: [Track] = []
+    @Published var addToPlaylist: TrackBatch? = nil
+    @Published var selection: TrackSelection? = nil
     @Published var editing: Track? = nil
     @Published var pending: Route? = nil
     @Published var reselect = 0

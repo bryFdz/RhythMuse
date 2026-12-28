@@ -41,7 +41,7 @@ struct HomeView: View {
                     VStack(spacing: 12) {
                         SectionTitle(title: tr("Lo más escuchado"), route: .topPlayed)
                         ForEach(Array(top.prefix(5).enumerated()), id: \.element.id) { i, track in
-                            TrackRow(track: track, number: i + 1) { player.play(top, startAt: i) }
+                            TrackRow(track: track, number: i + 1, scope: top.map(\.id)) { player.play(top, startAt: i) }
                         }
                     }
                     .padding(.horizontal, 20)

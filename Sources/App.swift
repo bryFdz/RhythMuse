@@ -8,6 +8,7 @@ struct RhythMuseApp: App {
     @StateObject private var ui = UIState()
     @StateObject private var batch = LyricsBatch()
     @AppStorage("lang") private var lang = ""
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         let lib = Library()
@@ -28,6 +29,10 @@ struct RhythMuseApp: App {
                 .task {
                     await library.scan()
                     player.restoreSession()
+                }
+                .onChange(of: scenePhase) { phase in
+                    // Picks up songs and lyrics copied with the Files app while the app was away.
+                    if phase == .active { Task { await library.scan() } }
                 }
         }
     }

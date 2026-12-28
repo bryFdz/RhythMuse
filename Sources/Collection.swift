@@ -11,6 +11,7 @@ enum TrackSort: String, CaseIterable {
 struct CollectionView: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var player: Player
+    @EnvironmentObject var ui: UIState
     @Environment(\.dismiss) var dismiss
     let route: Route
     @State var sort = TrackSort.original
@@ -76,7 +77,7 @@ struct CollectionView: View {
                 header(tracks, first: first)
                 if searching { SearchField(prompt: trf("Buscar en %@", title), text: $text) }
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
-                    TrackRow(track: track, playlistID: playlistID) { player.play(tracks, startAt: i) }
+                    TrackRow(track: track, playlistID: playlistID, scope: tracks.map(\.id)) { player.play(tracks, startAt: i) }
                 }
             }
             .padding(.horizontal, 20)
@@ -113,6 +114,13 @@ struct CollectionView: View {
                         .buttonStyle(PressStyle())
                     Button { searching.toggle(); text = "" } label: { CircleIcon(name: "magnifyingglass") }
                         .buttonStyle(PressStyle())
+                    if !tracks.isEmpty {
+                        Button { ui.selection = TrackSelection(ids: [], scope: tracks.map(\.id), playlistID: playlistID) } label: {
+                            CircleIcon(name: "checkmark.circle")
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityLabel(tr("Seleccionar"))
+                    }
                 }
                 Menu {
                     Picker(tr("Ordenar"), selection: $sort) {

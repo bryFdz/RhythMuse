@@ -15,6 +15,14 @@ enum Language {
 
     // Orden de cada entrada: inglés, portugués, francés.
     static let table: [String: [String]] = [
+        "Seleccionar": ["Select", "Selecionar", "Sélectionner"],
+        "Todas": ["All", "Todas", "Tout"],
+        "Siguiente": ["Next", "Próxima", "Suivant"],
+        "A la cola": ["Queue", "Na fila", "File"],
+        "Favorito": ["Favorite", "Favorito", "Favori"],
+        "Quitar": ["Remove", "Remover", "Retirer"],
+        "Borrar": ["Delete", "Apagar", "Suppr."],
+        "Borrar %d canciones": ["Delete %d songs", "Apagar %d músicas", "Supprimer %d titres"],
         "Buscar": ["Search", "Buscar", "Rechercher"],
         "Canciones, artistas, álbumes…": ["Songs, artists, albums…", "Músicas, artistas, álbuns…", "Titres, artistes, albums…"],
         "Explorar géneros": ["Browse genres", "Explorar gêneros", "Explorer les genres"],

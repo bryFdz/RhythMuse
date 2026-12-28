@@ -110,16 +110,19 @@ final class Player: ObservableObject {
         play(tracks, startAt: Int.random(in: 0..<tracks.count), shuffle: true)
     }
 
-    func playNext(_ id: String) { insert(id, at: index + 1) }
-    func addToQueue(_ id: String) { insert(id, at: queue.count) }
+    func playNext(_ id: String) { insert([id], at: index + 1) }
+    func addToQueue(_ id: String) { insert([id], at: queue.count) }
+    func playNext(_ ids: [String]) { insert(ids, at: index + 1) }
+    func addToQueue(_ ids: [String]) { insert(ids, at: queue.count) }
 
-    private func insert(_ id: String, at position: Int) {
+    private func insert(_ ids: [String], at position: Int) {
         if queue.isEmpty {
-            if let t = library.track(id) { play([t]) }
+            let list = library.tracks(ids)
+            if !list.isEmpty { play(list) }
             return
         }
-        queue.insert(id, at: min(position, queue.count))
-        originalQueue.append(id)
+        queue.insert(contentsOf: ids, at: min(position, queue.count))
+        originalQueue.append(contentsOf: ids)
     }
 
     func setUpcoming(_ ids: [String]) {
@@ -340,8 +343,9 @@ final class Player: ObservableObject {
         updateNowPlaying()
     }
 
-    func removeFromLibrary(_ track: Track) {
-        if current?.id == track.id {
+    func removeFromLibrary(_ list: [Track]) {
+        let ids = Set(list.map(\.id))
+        if let id = current?.id, ids.contains(id) {
             stopDecks()
             engine.stop()
             isPlaying = false
@@ -352,11 +356,11 @@ final class Player: ObservableObject {
         } else {
             finishFade()
             let playing = current?.id
-            queue.removeAll { $0 == track.id }
-            originalQueue.removeAll { $0 == track.id }
+            queue.removeAll { ids.contains($0) }
+            originalQueue.removeAll { ids.contains($0) }
             index = queue.firstIndex { $0 == playing } ?? 0
         }
-        library.delete(track)
+        library.delete(list)
         saveSession()
     }
 

@@ -129,7 +129,7 @@ struct SearchView: View {
         if !songs.isEmpty {
             SectionTitle(title: tr("Canciones"))
             ForEach(Array(songs.enumerated()), id: \.element.id) { i, track in
-                TrackRow(track: track) { player.play(songs, startAt: i) }
+                TrackRow(track: track, scope: songs.map(\.id)) { player.play(songs, startAt: i) }
             }
         }
     }
@@ -176,6 +176,7 @@ struct LibraryView: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await library.scan() }
+        .onChange(of: filter) { _ in ui.selection = nil }
         .background(Theme.background)
         .alert(tr("Nueva lista"), isPresented: $creating) {
             TextField(tr("Nombre"), text: $name)
@@ -281,11 +282,16 @@ struct LibraryView: View {
                     .buttonStyle(PillStyle())
                 Button { player.playShuffled(songs) } label: { CircleIcon(name: "shuffle") }
                     .buttonStyle(PressStyle())
+                Button { ui.selection = TrackSelection(ids: [], scope: songs.map(\.id)) } label: {
+                    CircleIcon(name: "checkmark.circle")
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel(tr("Seleccionar"))
                 Spacer()
             }
         }
         ForEach(Array(songs.enumerated()), id: \.element.id) { i, track in
-            TrackRow(track: track) { player.play(songs, startAt: i) }
+            TrackRow(track: track, scope: songs.map(\.id)) { player.play(songs, startAt: i) }
         }
     }
 }
