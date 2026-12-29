@@ -72,19 +72,19 @@ struct NowPlayingView: View {
     var body: some View {
         if let track = player.current {
             VStack(spacing: 0) {
-                handle
+                handle.tilt(.controls, tiltGroup)
                 switch page {
                 case .main: mainPage(track)
                 case .lyrics: lyricsPage(track)
                 case .queue: queuePage(track)
                 }
             }
+            .id(tiltGroup)      // the tilt values are bound per group
             .padding(.horizontal, 28)
             .padding(.bottom, 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(.white)
-            .tilt(interfaceTilt)
-            .background { backdrop(track).tilt(backdropTilt, scale: backdropTilt == 0 ? 1 : 1.1).ignoresSafeArea() }
+            .background { backdrop(track) }
             .offset(y: dragDown)
             .task(id: "\(track.id)#\(library.revision)") {
                 if lyricsTrack != track.id {
@@ -107,20 +107,14 @@ struct NowPlayingView: View {
 
     // MARK: Profundidad
 
-    // Flagship and Poster: the background follows the phone and the interface goes the other way.
-    // Classic and Turntable: everything goes the other way together. Lyrics: still.
-    private var backdropTilt: CGFloat {
-        guard page == .main else { return 0 }
+    // Which set of parallax values applies. nil keeps everything still.
+    private var tiltGroup: TiltGroup? {
+        guard page == .main else { return nil }
         switch style {
-        case .flagship, .poster: return TiltSensor.depth
-        case .classic, .turntable: return -9
-        case .lyrics: return 0
+        case .flagship, .poster: return .full
+        case .classic, .turntable: return .square
+        case .lyrics: return nil
         }
-    }
-
-    private var interfaceTilt: CGFloat {
-        guard page == .main, style != .lyrics else { return 0 }
-        return -9
     }
 
     // MARK: Fondo
@@ -129,12 +123,16 @@ struct NowPlayingView: View {
         let palette = library.palette(for: track.id)
         return ZStack(alignment: .top) {
             Color.black
-            CoverImage(id: track.id, iconSize: 100)
-                .blur(radius: 60, opaque: true)
-                .overlay(Color.black.opacity(0.45))
-            LinearGradient(colors: [.clear, palette.dark.opacity(0.8)], startPoint: .center, endPoint: .bottom)
-            if page == .main && (style == .flagship || style == .poster) {
-                fullCover(track)
+            ZStack {
+                CoverImage(id: track.id, iconSize: 100)
+                    .blur(radius: 60, opaque: true)
+                    .overlay(Color.black.opacity(0.45))
+                LinearGradient(colors: [.clear, palette.dark.opacity(0.8)], startPoint: .center, endPoint: .bottom)
+            }
+            .tilt(.background, tiltGroup)
+            .id(tiltGroup)
+            if tiltGroup == .full {
+                fullCover(track).tilt(.cover, tiltGroup)
             }
         }
         .ignoresSafeArea()
@@ -144,6 +142,7 @@ struct NowPlayingView: View {
         GeometryReader { geo in
             CoverImage(id: track.id, iconSize: 100)
                 .frame(height: geo.size.height * (style == .poster ? 0.78 : 0.62))
+                .overlay(Glint(active: true))
                 .mask {
                     LinearGradient(stops: [.init(color: .black, location: 0.65), .init(color: .clear, location: 1)],
                                    startPoint: .top, endPoint: .bottom)
@@ -202,6 +201,9 @@ struct NowPlayingView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
             .animation(.spring(response: 0.45, dampingFraction: 0.85), value: track.id)
+            // The poster title is text, so it moves with the controls.
+            .tilt(style == .poster ? .controls : .cover, tiltGroup)
+            VStack(spacing: 14) {
             if style == .classic || style == .turntable {
                 songInfo(track)
                 currentLine
@@ -213,6 +215,8 @@ struct NowPlayingView: View {
             volume
             bottomRow
             if style == .flagship { lyricPeek }
+            }
+            .tilt(.controls, tiltGroup)
         }
     }
 
@@ -223,6 +227,7 @@ struct NowPlayingView: View {
         case .classic:
             GeometryReader { geo in
                 ArtworkView(id: track.id, size: min(geo.size.width, geo.size.height))
+                    .overlay(Glint(active: true).mask(ArtworkView(id: track.id, size: min(geo.size.width, geo.size.height))))
                     .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
                     .scaleEffect(player.isPlaying ? 1 : 0.9)
                     .animation(.spring(response: 0.5, dampingFraction: 0.6), value: player.isPlaying)

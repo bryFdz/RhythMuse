@@ -242,7 +242,19 @@ struct CustomizeView: View {
     var body: some View {
         SubScreen(title: tr("Personalizar")) {
             Card {
-                Toggle(isOn: $tilt) { Text(tr("Movimiento al inclinar el teléfono")).font(.inter(14, .semibold)) }
+                VStack(spacing: 12) {
+                    Toggle(isOn: $tilt) { Text(tr("Movimiento al inclinar el teléfono")).font(.inter(14, .semibold)) }
+                    if tilt {
+                        NavigationLink(value: Route.tilt) {
+                            HStack {
+                                Label(tr("Ajustar el efecto"), systemImage: "slider.horizontal.3")
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                            }
+                            .font(.inter(14, .semibold))
+                        }
+                    }
+                }
             }
             Card {
                 VStack(alignment: .leading, spacing: 12) {
