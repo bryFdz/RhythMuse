@@ -118,8 +118,14 @@ final class Player: ObservableObject {
             if let t = library.track(id) { play([t]) }
             return
         }
-        queue.insert(id, at: min(position, queue.count))
-        originalQueue.append(id)
+        let insertion = min(position, queue.count)
+        queue.insert(id, at: insertion)
+        if let currentID = current?.id,
+           let originalPosition = originalQueue.firstIndex(of: currentID) {
+            originalQueue.insert(id, at: originalPosition + 1)
+        } else {
+            originalQueue.append(id)
+        }
     }
 
     func setUpcoming(_ ids: [String]) {
@@ -140,9 +146,17 @@ final class Player: ObservableObject {
         if index + 1 < queue.count {
             index += 1
             load(autoplay: true)
+        } else if automatic && repeatMode == .off {
+            // Al terminar la última pista, conserva la selección y se detiene.
+            finishFade()
+            stopDecks()
+            isPlaying = false
+            clock.time = duration
+            updateNowPlaying()
+            saveSession()
         } else {
             index = 0
-            load(autoplay: !automatic || repeatMode == .all)
+            load(autoplay: true)
         }
     }
 
@@ -197,8 +211,11 @@ final class Player: ObservableObject {
         let savedIndex = defaults.integer(forKey: "index")
         guard saved.indices.contains(savedIndex) else { return }
         let playing = saved[savedIndex]
+        let position = saved[..<savedIndex].reduce(into: 0) { count, id in
+            if library.track(id) != nil { count += 1 }
+        }
         let existing = saved.filter { library.track($0) != nil }
-        guard let position = existing.firstIndex(of: playing) else { return }
+        guard existing.indices.contains(position), existing[position] == playing else { return }
         queue = existing
         originalQueue = (defaults.stringArray(forKey: "originalQueue") ?? existing).filter { library.track($0) != nil }
         index = position
