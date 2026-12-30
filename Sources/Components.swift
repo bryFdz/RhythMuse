@@ -66,15 +66,33 @@ enum Haptics {
 }
 
 // Shared by every button style, so they all react the same way.
+// A quick tap lasts only a few milliseconds, so the shrunken state is held long enough to be
+// seen and then springs back with a small bounce.
 struct PressEffect: ViewModifier {
     let pressed: Bool
+    @State private var down = false
+    @State private var since = Date.distantPast
+    @State private var round = 0
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(pressed ? 0.9 : 1)
-            .opacity(pressed ? 0.7 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.5), value: pressed)
-            .onChange(of: pressed) { if $0 { Haptics.tap() } }
+            .scaleEffect(down ? 0.82 : 1)
+            .opacity(down ? 0.6 : 1)
+            .onChange(of: pressed) { isPressed in
+                round += 1
+                let current = round
+                if isPressed {
+                    since = Date()
+                    Haptics.tap()
+                    withAnimation(.easeOut(duration: 0.1)) { down = true }
+                } else {
+                    let wait = max(0, 0.16 - Date().timeIntervalSince(since))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + wait) {
+                        guard current == round else { return }
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.4)) { down = false }
+                    }
+                }
+            }
     }
 }
 

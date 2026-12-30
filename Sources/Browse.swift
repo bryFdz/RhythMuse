@@ -54,87 +54,6 @@ struct AlbumGrid: View {
     }
 }
 
-struct SearchView: View {
-    @EnvironmentObject var library: Library
-    @EnvironmentObject var player: Player
-    @State private var text = ""
-    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-
-    private func matches(_ value: String) -> Bool { value.localizedStandardContains(text) }
-
-    var body: some View {
-        ScrollView(showsIndicators: false) {
-            LazyVStack(spacing: 16) {
-                ScreenTitle(text: tr("Buscar"))
-                SearchField(prompt: tr("Canciones, artistas, álbumes…"), text: $text)
-                if text.isEmpty { explore } else { results }
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
-            .padding(.bottom, 170)
-        }
-        .scrollDismissesKeyboard(.immediately)
-        .background(Theme.background)
-    }
-
-    @ViewBuilder private var explore: some View {
-        if !library.genres.isEmpty {
-            SectionTitle(title: tr("Explorar géneros"))
-            LazyVGrid(columns: columns, spacing: 12) {
-                ForEach(library.genres) { genre in
-                    NavigationLink(value: Route.genre(genre.name)) { genreTile(genre) }
-                        .buttonStyle(PressStyle())
-                }
-            }
-        }
-        if !library.artists.isEmpty {
-            SectionTitle(title: tr("Artistas"))
-            ForEach(library.artists) { artist in
-                NavigationLink(value: Route.artist(artist.name)) { GroupRow(group: artist, round: true) }
-                    .buttonStyle(PressStyle())
-            }
-        }
-    }
-
-    private func genreTile(_ genre: TrackGroup) -> some View {
-        let palette = Palette.placeholder(genre.name)
-        return Text(shownName(genre.name))
-            .font(.inter(16, .bold))
-            .foregroundStyle(.white)
-            .lineLimit(2)
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 90, alignment: .bottomLeading)
-            .background(LinearGradient(colors: [palette.main, palette.dark], startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-    }
-
-    @ViewBuilder private var results: some View {
-        let songs = library.tracks.filter { matches($0.title) || matches($0.artist) || matches($0.album) }
-        let artists = library.artists.filter { matches($0.name) }
-        let albums = library.albums.filter { matches($0.name) }
-        if songs.isEmpty && artists.isEmpty && albums.isEmpty {
-            Text(tr("Sin resultados")).font(.inter(15, .medium)).foregroundStyle(Theme.dim).padding(.top, 40)
-        }
-        if !artists.isEmpty {
-            SectionTitle(title: tr("Artistas"))
-            ForEach(artists) { artist in
-                NavigationLink(value: Route.artist(artist.name)) { GroupRow(group: artist, round: true) }
-                    .buttonStyle(PressStyle())
-            }
-        }
-        if !albums.isEmpty {
-            SectionTitle(title: tr("Álbumes"))
-            AlbumGrid(albums: albums)
-        }
-        if !songs.isEmpty {
-            SectionTitle(title: tr("Canciones"))
-            ForEach(Array(songs.enumerated()), id: \.element.id) { i, track in
-                TrackRow(track: track, scope: songs.map(\.id)) { player.play(songs, startAt: i) }
-            }
-        }
-    }
-}
-
 enum LibraryFilter: String, CaseIterable {
     case all = "Todo"
     case songs = "Canciones"
@@ -197,7 +116,7 @@ struct LibraryView: View {
 
     @ViewBuilder private var section: some View {
         switch filter {
-        case .all: overview
+        case .all: if text.isEmpty { overview } else { results }
         case .songs: songList(library.tracks.filter { matches($0.title) || matches($0.artist) })
         case .albums: AlbumGrid(albums: library.albums.filter { matches($0.name) })
         case .artists:
@@ -212,6 +131,50 @@ struct LibraryView: View {
                     .buttonStyle(PressStyle())
             }
         case .history: songList(library.history.filter { matches($0.title) || matches($0.artist) })
+        }
+    }
+
+    @ViewBuilder private var results: some View {
+        let songs = library.tracks.filter { matches($0.title) || matches($0.artist) || matches($0.album) }
+        let artists = library.artists.filter { matches($0.name) }
+        let albums = library.albums.filter { matches($0.name) }
+        let genres = library.genres.filter { matches($0.name) }
+        let playlists = library.data.playlists.filter { matches($0.name) }
+        if songs.isEmpty && artists.isEmpty && albums.isEmpty && genres.isEmpty && playlists.isEmpty {
+            Text(tr("Sin resultados")).font(.inter(15, .medium)).foregroundStyle(Theme.dim).padding(.top, 40)
+        }
+        if !artists.isEmpty {
+            SectionTitle(title: tr("Artistas"))
+            ForEach(artists) { artist in
+                NavigationLink(value: Route.artist(artist.name)) { GroupRow(group: artist, round: true) }
+                    .buttonStyle(PressStyle())
+            }
+        }
+        if !albums.isEmpty {
+            SectionTitle(title: tr("Álbumes"))
+            AlbumGrid(albums: albums)
+        }
+        if !genres.isEmpty {
+            SectionTitle(title: tr("Géneros"))
+            ForEach(genres) { genre in
+                NavigationLink(value: Route.genre(genre.name)) { GroupRow(group: genre) }
+                    .buttonStyle(PressStyle())
+            }
+        }
+        if !playlists.isEmpty {
+            SectionTitle(title: tr("Listas"))
+            ForEach(playlists) { list in
+                NavigationLink(value: Route.playlist(list.id)) {
+                    playlistCard(list.name, "music.note.list", songCount(list.trackIDs.count))
+                }
+                .buttonStyle(PressStyle())
+            }
+        }
+        if !songs.isEmpty {
+            SectionTitle(title: tr("Canciones"))
+            ForEach(Array(songs.enumerated()), id: \.element.id) { i, track in
+                TrackRow(track: track, scope: songs.map(\.id)) { player.play(songs, startAt: i) }
+            }
         }
     }
 
