@@ -296,17 +296,31 @@ final class Library: ObservableObject {
     }
 
     // Copia un .lrc elegido a mano junto a la canción.
-    func setLyrics(from source: URL, for track: Track) {
+    @discardableResult
+    func setLyrics(from source: URL, for track: Track) -> Bool {
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
-        guard let bytes = try? Data(contentsOf: source) else { return }
-        try? bytes.write(to: lyricsURL(for: track), options: .atomic)
-        revision += 1
+        do {
+            let bytes = try Data(contentsOf: source)
+            try bytes.write(to: lyricsURL(for: track), options: .atomic)
+            revision += 1
+            return true
+        } catch {
+            print("RhythMuse lyrics import failed: \\(error.localizedDescription)")
+            return false
+        }
     }
 
-    func saveLyrics(_ text: String, for track: Track) {
-        try? text.write(to: lyricsURL(for: track), atomically: true, encoding: .utf8)
-        revision += 1
+    @discardableResult
+    func saveLyrics(_ text: String, for track: Track) -> Bool {
+        do {
+            try text.write(to: lyricsURL(for: track), atomically: true, encoding: .utf8)
+            revision += 1
+            return true
+        } catch {
+            print("RhythMuse lyrics save failed: \\(error.localizedDescription)")
+            return false
+        }
     }
 
     private func audioFiles(in folder: URL) -> [URL] {
