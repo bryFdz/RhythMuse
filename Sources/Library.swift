@@ -261,8 +261,21 @@ final class Library: ObservableObject {
     private func copyIfMissing(_ source: URL, to destination: URL) {
         let ext = source.pathExtension.lowercased()
         guard Library.audioExtensions.contains(ext) || ext == "lrc" else { return }
-        if !fm.fileExists(atPath: destination.path) {
-            try? fm.copyItem(at: source, to: destination)
+        let parent = destination.deletingLastPathComponent()
+        do {
+            try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+            var target = destination
+            var suffix = 2
+            while fm.fileExists(atPath: target.path) {
+                let stem = destination.deletingPathExtension().lastPathComponent
+                let ext = destination.pathExtension
+                let name = ext.isEmpty ? "\(stem) (\(suffix))" : "\(stem) (\(suffix)).\(ext)"
+                target = parent.appendingPathComponent(name)
+                suffix += 1
+            }
+            try fm.copyItem(at: source, to: target)
+        } catch {
+            print("RhythMuse import failed for \(source.lastPathComponent): \(error.localizedDescription)")
         }
     }
 
@@ -477,7 +490,8 @@ final class Library: ObservableObject {
 
     // Combina el respaldo con lo que ya hay; no borra favoritos, listas ni letras.
     func restore(_ bytes: Data) -> Bool {
-        guard let backup = try? JSONDecoder().decode(Backup.self, from: bytes) else { return false }
+        guard let backup = try? JSONDecoder().decode(Backup.self, from: bytes),
+              backup.version == Backup.currentVersion else { return false }
         // Si una canción cambió de carpeta, se busca por el nombre del archivo.
         let byName = Dictionary(grouping: rawByID.keys) { ($0 as NSString).lastPathComponent }
         func match(_ id: String) -> String {
