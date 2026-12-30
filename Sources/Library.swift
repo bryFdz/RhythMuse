@@ -66,6 +66,8 @@ final class Library: ObservableObject {
     private var byID: [String: Track] = [:]
     private var rawByID: [String: Track] = [:]     // etiquetas tal como vienen en el archivo
     private var rescanRequested = false
+    private var forceRescanRequested = false
+    private var scanWaiters: [CheckedContinuation<Void, Never>] = []
     private let imageCache = NSCache<NSString, UIImage>()
     private var withoutArt: Set<String> = []
     private var palettes: [String: Palette] = [:]
@@ -203,12 +205,26 @@ final class Library: ObservableObject {
     // MARK: Escaneo e importación
 
     func scan(force: Bool = false) async {
-        if scanning { rescanRequested = true; return }
+        if scanning {
+            rescanRequested = true
+            forceRescanRequested = forceRescanRequested || force
+            await withCheckedContinuation { continuation in
+                scanWaiters.append(continuation)
+            }
+            return
+        }
         scanning = true
-        defer { scanning = false }
+        defer {
+            scanning = false
+            let waiters = scanWaiters
+            scanWaiters.removeAll()
+            waiters.forEach { $0.resume() }
+        }
         var forceRead = force || UserDefaults.standard.integer(forKey: "schema") < Library.schema
         repeat {
             rescanRequested = false
+            forceRead = forceRead || forceRescanRequested
+            forceRescanRequested = false
             var found: [Track] = []
             for url in audioFiles(in: documents) {
                 let id = relativePath(url)
@@ -483,7 +499,11 @@ final class Library: ObservableObject {
         var backup = Backup(data: data)
         for track in tracks {
             if let cover = try? Data(contentsOf: customURL(track.id)) { backup.covers[track.id] = cover }
-            if let text = try? String(contentsOf: lyricsURL(for: track), encoding: .utf8) { backup.lyrics[track.id] = text }
+            if let bytes = try? Data(contentsOf: lyricsURL(for: track)) {
+                let text = String(data: bytes, encoding: .utf8)
+                    ?? String(data: bytes, encoding: .isoLatin1)
+                if let text { backup.lyrics[track.id] = text }
+            }
         }
         return try? JSONEncoder().encode(backup)
     }
@@ -492,13 +512,14 @@ final class Library: ObservableObject {
     func restore(_ bytes: Data) -> Bool {
         guard let backup = try? JSONDecoder().decode(Backup.self, from: bytes),
               backup.version == Backup.currentVersion else { return false }
-        // Si una canción cambió de carpeta, se busca por el nombre del archivo.
+
         let byName = Dictionary(grouping: rawByID.keys) { ($0 as NSString).lastPathComponent }
         func match(_ id: String) -> String {
             if rawByID[id] != nil { return id }
             let same = byName[(id as NSString).lastPathComponent] ?? []
             return same.count == 1 ? same[0] : id
         }
+
         var merged = data
         merged.favorites.formUnion(backup.data.favorites.map(match))
         for var list in backup.data.playlists {
@@ -510,26 +531,54 @@ final class Library: ObservableObject {
                 merged.playlists.append(list)
             }
         }
-        for id in backup.data.history.map(match) where !merged.history.contains(id) { merged.history.append(id) }
+        for id in backup.data.history.map(match) where !merged.history.contains(id) {
+            merged.history.append(id)
+        }
         merged.history = Array(merged.history.prefix(100))
         for (id, count) in backup.data.playCounts {
             let key = match(id)
             merged.playCounts[key] = max(merged.playCounts[key] ?? 0, count)
         }
-        for (id, edit) in backup.data.edits where merged.edits[match(id)] == nil { merged.edits[match(id)] = edit }
-        data = merged
-        for (id, cover) in backup.covers where !hasCustomCover(match(id)) {
-            try? cover.write(to: customURL(match(id)), options: .atomic)
+        for (id, edit) in backup.data.edits where merged.edits[match(id)] == nil {
+            merged.edits[match(id)] = edit
+        }
+
+        // Prepara y escribe los archivos antes de cambiar el estado en memoria.
+        var pendingWrites: [(URL, Data)] = []
+        for (id, cover) in backup.covers {
+            let key = match(id)
+            guard rawByID[key] != nil, !hasCustomCover(key) else { continue }
+            pendingWrites.append((customURL(key), cover))
         }
         for (id, text) in backup.lyrics {
-            guard let track = byID[match(id)] else { continue }
+            let key = match(id)
+            guard let track = byID[key] else { continue }
             let target = lyricsURL(for: track)
-            if !fm.fileExists(atPath: target.path) { try? text.write(to: target, atomically: true, encoding: .utf8) }
+            if !fm.fileExists(atPath: target.path), let bytes = text.data(using: .utf8) {
+                pendingWrites.append((target, bytes))
+            }
         }
+
+        var created: [URL] = []
+        do {
+            for (target, bytes) in pendingWrites {
+                try fm.createDirectory(at: target.deletingLastPathComponent(),
+                                       withIntermediateDirectories: true)
+                try bytes.write(to: target, options: .atomic)
+                created.append(target)
+            }
+            let metadata = try JSONEncoder().encode(merged)
+            try metadata.write(to: support.appendingPathComponent("userdata.json"),
+                               options: .atomic)
+        } catch {
+            for url in created { try? fm.removeItem(at: url) }
+            return false
+        }
+
+        data = merged
         publishTracks()
         forgetImages()
         revision += 1
-        saveUserData()
         return true
     }
 
