@@ -54,6 +54,7 @@ final class Player: ObservableObject {
     private var timer: Timer? = nil
     private var counted = false
     private var interrupted = false
+    private var lastSessionSave = Date.distantPast
 
     init(library: Library) {
         self.library = library
@@ -202,6 +203,7 @@ final class Player: ObservableObject {
         defaults.set(originalQueue, forKey: "originalQueue")
         defaults.set(index, forKey: "index")
         defaults.set(clock.time, forKey: "time")
+        lastSessionSave = Date()
     }
 
     func restoreSession() {
@@ -406,6 +408,8 @@ final class Player: ObservableObject {
             library.registerPlay(id)
             saveSession()
         }
+        // Guarda la posición periódicamente para reducir la pérdida si iOS cierra la app.
+        if Date().timeIntervalSince(lastSessionSave) >= 5 { saveSession() }
         if fadeStart == nil { startFadeIfNeeded() } else { stepFade() }
     }
 
@@ -426,6 +430,9 @@ final class Player: ObservableObject {
         guard let opened = openFile(queue[nextIndex]) else { return }
         let track = opened.0
         let file = opened.1
+        let incomingDuration = Double(file.length) / file.processingFormat.sampleRate
+        // Evita iniciar un fundido que no pueda completarse antes de acabar la pista entrante.
+        guard incomingDuration > crossfade else { return }
         let incoming = 1 - active
         prepare(incoming, file: file)
         guard schedule(incoming, from: 0) else { return }
@@ -484,45 +491,47 @@ final class Player: ObservableObject {
     }
 
     func setGain(_ value: Float, band: Int) {
-        gains[band] = value
+        guard gains.indices.contains(band) else { return }
+        gains[band] = min(max(value, -12), 12)
         UserDefaults.standard.set(gains.map { Double($0) }, forKey: "gains")
         applyEffects()
     }
 
     func setEqualizer(_ values: [Float]) {
-        gains = values
+        guard values.count == Player.frequencies.count else { return }
+        gains = values.map { min(max($0, -12), 12) }
         UserDefaults.standard.set(gains.map { Double($0) }, forKey: "gains")
         applyEffects()
     }
 
     func setRate(_ value: Double) {
-        rate = value
-        UserDefaults.standard.set(value, forKey: "rate")
+        rate = min(max(value, 0.5), 1.5)
+        UserDefaults.standard.set(rate, forKey: "rate")
         applyEffects()
         updateNowPlaying()
     }
 
     func setPitch(_ value: Double) {
-        pitch = value
+        pitch = min(max(value, -6), 6)
         UserDefaults.standard.set(value, forKey: "pitch")
         applyEffects()
     }
 
     func setBass(_ value: Double) {
-        bass = value
+        bass = min(max(value, 0), 12)
         UserDefaults.standard.set(value, forKey: "bass")
         applyEffects()
     }
 
     func setSpace(_ value: Double) {
-        space = value
+        space = min(max(value, 0), 60)
         UserDefaults.standard.set(value, forKey: "space")
         applyEffects()
     }
 
     func setCrossfade(_ value: Double) {
-        crossfade = value
-        UserDefaults.standard.set(value, forKey: "crossfade")
+        crossfade = min(max(value, 0), 12)
+        UserDefaults.standard.set(crossfade, forKey: "crossfade")
     }
 
     func setSleepTimer(minutes: Int) {
