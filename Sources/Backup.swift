@@ -2,7 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct Backup: Codable {
-    var version = 1
+    static let currentVersion = 1
+    var version = Backup.currentVersion
     var data: UserData
     var covers: [String: Data] = [:]
     var lyrics: [String: String] = [:]
