@@ -172,7 +172,7 @@ struct ChartsView: View {
             }
             .overlay(alignment: .topTrailing) { playIcon(song).padding(10).shadow(radius: 6) }
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .modifier(ChartActions(song: song, tap: { play(song) }))
+            .modifier(ChartActions(song: song, sendable: kind == .songs, tap: { play(song) }))
     }
 
     private func row(_ rank: Int, _ song: ChartSong) -> some View {
@@ -192,7 +192,7 @@ struct ChartsView: View {
             Spacer(minLength: 0)
             playIcon(song)
         }
-        .modifier(ChartActions(song: song, tap: { play(song) }))
+        .modifier(ChartActions(song: song, sendable: kind == .songs, tap: { play(song) }))
     }
 
     private func playIcon(_ song: ChartSong) -> some View {
@@ -305,13 +305,21 @@ struct ChartsView: View {
 
 private struct ChartActions: ViewModifier {
     let song: ChartSong
+    let sendable: Bool
     let tap: () -> Void
+    @State private var sending: SongRef? = nil
 
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle())
             .onTapGesture(perform: tap)
+            .sheet(item: $sending) { SendView(song: $0) }
             .contextMenu {
+                if sendable {
+                    Button { sending = SongRef(title: song.name, artist: song.artistName) } label: {
+                        Label(tr("Enviar a…"), systemImage: "paperplane")
+                    }
+                }
                 if let address = URL(string: song.url ?? "") {
                     Link(destination: address) { Label(tr("Abrir en Apple Music"), systemImage: "arrow.up.right.square") }
                 }

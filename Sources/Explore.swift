@@ -197,6 +197,7 @@ private struct CatalogRow: View {
     @EnvironmentObject var player: Player
     let item: CatalogItem
     @ObservedObject var sample: SamplePlayer
+    @State private var sending: SongRef? = nil
 
     // The same song in the library, if there is one.
     private var owned: Track? {
@@ -232,7 +233,11 @@ private struct CatalogRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
+        .sheet(item: $sending) { SendView(song: $0) }
         .contextMenu {
+            Button { sending = SongRef(title: item.trackName ?? "", artist: item.artistName ?? "") } label: {
+                Label(tr("Enviar a…"), systemImage: "paperplane")
+            }
             if let address = URL(string: item.trackViewUrl ?? "") {
                 Link(destination: address) { Label(tr("Abrir en Apple Music"), systemImage: "arrow.up.right.square") }
             }
@@ -266,6 +271,7 @@ private struct CatalogAlbumView: View {
         }
         .background(Theme.background)
         .foregroundStyle(.white)
+        .overlay(alignment: .top) { ToastView() }
         .task {
             do { songs = try await Catalog.songs(inAlbum: album.collectionId ?? 0) }
             catch { message = tr("No se pudo conectar") + ": " + error.localizedDescription }
