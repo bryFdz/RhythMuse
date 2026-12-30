@@ -30,10 +30,7 @@ struct HomeView: View {
         let added = Array(library.recentlyAdded.prefix(12))
         return ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 24) {
-                if let hero = top.first ?? added.first {
-                    HeroView(track: hero, label: top.isEmpty ? tr("Recién añadida") : tr("En repetición"),
-                             queue: top.isEmpty ? added : top)
-                }
+                HeroPager(cards: heroCards(added: added))
                 chartsLink.padding(.horizontal, 20)
                 VStack(alignment: .leading, spacing: 14) {
                     SectionTitle(title: tr("Escuchado recientemente"), route: .history).padding(.horizontal, 20)
@@ -56,6 +53,17 @@ struct HomeView: View {
             .padding(.bottom, 170)
         }
         .ignoresSafeArea(edges: .top)
+    }
+
+    private func heroCards(added: [Track]) -> [HeroCard] {
+        let lists = [(tr("Última reproducida"), library.history),
+                     (tr("Más escuchada en 7 días"), library.weekTop),
+                     (tr("Redescubre"), library.rediscover)]
+        let cards = lists.compactMap { label, queue in
+            queue.first.map { HeroCard(label: label, track: $0, queue: queue) }
+        }
+        if !cards.isEmpty { return cards }
+        return added.first.map { [HeroCard(label: tr("Recién añadida"), track: $0, queue: added)] } ?? []
     }
 
     private var chartsLink: some View {
@@ -108,6 +116,33 @@ struct HomeView: View {
     }
 }
 
+struct HeroCard: Identifiable {
+    let label: String
+    let track: Track
+    let queue: [Track]
+    var id: String { label }
+}
+
+// Swipe sideways between the cards.
+struct HeroPager: View {
+    let cards: [HeroCard]
+    @State private var page = ""
+
+    var body: some View {
+        TabView(selection: $page) {
+            ForEach(cards) { card in
+                HeroView(track: card.track, label: card.label, queue: card.queue)
+                    .ignoresSafeArea()
+                    .tag(card.id)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: cards.count > 1 ? .always : .never))
+        .frame(height: 440)
+        .ignoresSafeArea()
+        .onAppear { if !cards.contains(where: { $0.id == page }) { page = cards.first?.id ?? "" } }
+    }
+}
+
 struct HeroView: View {
     @EnvironmentObject var player: Player
     @EnvironmentObject var ui: UIState
@@ -136,6 +171,7 @@ struct HeroView: View {
                     .buttonStyle(PillStyle())
                 }
                 .padding(20)
+                .padding(.bottom, 22)       // room for the page dots
             }
     }
 }

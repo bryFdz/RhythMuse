@@ -55,6 +55,7 @@ struct TiltSettingsView: View {
                             if !notice.isEmpty { Text(notice).foregroundStyle(Theme.dim) }
                         }
                         .font(.inter(15, .semibold))
+                        .buttonStyle(TextPressStyle())
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }

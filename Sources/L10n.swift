@@ -15,6 +15,15 @@ enum Language {
 
     // Orden de cada entrada: inglés, portugués, francés.
     static let table: [String: [String]] = [
+        "Última reproducida": ["Last played", "Última tocada", "Dernière écoute"],
+        "Más escuchada en 7 días": ["Most played in 7 days", "Mais tocada em 7 dias", "La plus écoutée sur 7 jours"],
+        "Redescubre": ["Rediscover", "Redescubra", "À redécouvrir"],
+        "Añadida a la cola": ["Added to queue", "Adicionada à fila", "Ajouté à la file"],
+        "%d añadidas a la cola": ["%d added to queue", "%d adicionadas à fila", "%d ajoutés à la file"],
+        "Sonará a continuación": ["Playing next", "Vai tocar a seguir", "Sera lu ensuite"],
+        "Añadida a favoritos": ["Added to favorites", "Adicionada aos favoritos", "Ajouté aux favoris"],
+        "Quitada de favoritos": ["Removed from favorites", "Removida dos favoritos", "Retiré des favoris"],
+        "Añadida a la lista": ["Added to playlist", "Adicionada à playlist", "Ajouté à la playlist"],
         "Reflejo de luz": ["Light reflection", "Reflexo de luz", "Reflet lumineux"],
         "Cantidad": ["Amount", "Quantidade", "Quantité"],
         "Copiar mis valores": ["Copy my values", "Copiar meus valores", "Copier mes valeurs"],

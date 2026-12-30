@@ -58,6 +58,8 @@ struct UserData: Codable {
     var history: [String] = []
     var playCounts: [String: Int] = [:]
     var edits: [String: TrackEdit] = [:]
+    var recentPlays: [String: [Date]] = [:]     // last 7 days only
+    var lastPlayed: [String: Date] = [:]
 
     init() {}
 
@@ -68,6 +70,8 @@ struct UserData: Codable {
         history = try c.decodeIfPresent([String].self, forKey: .history) ?? []
         playCounts = try c.decodeIfPresent([String: Int].self, forKey: .playCounts) ?? [:]
         edits = try c.decodeIfPresent([String: TrackEdit].self, forKey: .edits) ?? [:]
+        recentPlays = try c.decodeIfPresent([String: [Date]].self, forKey: .recentPlays) ?? [:]
+        lastPlayed = try c.decodeIfPresent([String: Date].self, forKey: .lastPlayed) ?? [:]
     }
 }
 

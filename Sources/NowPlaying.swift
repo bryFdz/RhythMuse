@@ -86,6 +86,7 @@ struct NowPlayingView: View {
             .foregroundStyle(.white)
             .background { backdrop(track) }
             .offset(y: dragDown)
+            .onAppear { dragDown = 0 }
             .task(id: "\(track.id)#\(library.revision)") {
                 if lyricsTrack != track.id {
                     lyrics = []
@@ -176,6 +177,7 @@ struct NowPlayingView: View {
                 let h = value.translation.height
                 if h > 120 && h > abs(w) {
                     ui.showPlayer = false
+                    return      // keep the drag offset, so it does not bounce up while leaving
                 } else if abs(w) > 70 && abs(w) > abs(h) {
                     if w < 0 { player.next() } else { player.previous() }
                 }
@@ -255,7 +257,6 @@ struct NowPlayingView: View {
             }
             Spacer(minLength: 0)
             Button {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 library.toggleFavorite(track.id)
             } label: {
                 CircleIcon(name: library.isFavorite(track.id) ? "heart.fill" : "heart", size: 36)
@@ -309,8 +310,11 @@ struct NowPlayingView: View {
             Image(systemName: "shuffle")
                 .font(.system(size: 19, weight: .semibold))
                 .opacity(player.shuffled ? 1.0 : 0.35)
-                .frame(width: 40, height: 50)
+                .modifier(ActiveBackground(active: player.shuffled))
         }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(tr("Aleatorio"))
+        .accessibilityAddTraits(player.shuffled ? .isSelected : [])
     }
 
     private var repeatButton: some View {
@@ -318,13 +322,16 @@ struct NowPlayingView: View {
             Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                 .font(.system(size: 19, weight: .semibold))
                 .opacity(player.repeatMode == .off ? 0.35 : 1.0)
-                .frame(width: 40, height: 50)
+                .modifier(ActiveBackground(active: player.repeatMode != .off))
         }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(player.repeatMode == .one ? tr("Repetir una") : tr("Repetir todo"))
+        .accessibilityAddTraits(player.repeatMode != .off ? .isSelected : [])
     }
 
     private var playButton: some View {
         let height: CGFloat = small ? 32 : 42
-        return Button { press(); player.toggle() } label: {
+        return Button { player.toggle() } label: {
             PlayPauseGlyph(playing: player.isPlaying, height: height)
                 .frame(width: 70, height: 60)
         }
@@ -334,17 +341,12 @@ struct NowPlayingView: View {
     private func skipButton(backwards: Bool) -> some View {
         let height: CGFloat = small ? 22 : 30
         return Button {
-            press()
             if backwards { player.previous() } else { player.next() }
         } label: {
             SkipGlyph(backwards: backwards, height: height)
                 .frame(width: 64, height: 60)
         }
         .buttonStyle(PressStyle())
-    }
-
-    private func press() {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     private var volume: some View {
@@ -381,6 +383,7 @@ struct NowPlayingView: View {
                 .frame(width: 52, height: 34)
                 .background(page == target ? Color.white.opacity(0.2) : Color.clear, in: Capsule())
         }
+        .buttonStyle(PressStyle())
     }
 
     private var lyricPeek: some View {
@@ -404,6 +407,7 @@ struct NowPlayingView: View {
             }
             Spacer()
             Button { page = .main } label: { CircleIcon(name: "chevron.down", size: 34) }
+                .buttonStyle(PressStyle())
         }
     }
 
@@ -438,6 +442,20 @@ struct NowPlayingView: View {
     }
 }
 
+// Highlight behind shuffle and repeat while they are on.
+private struct ActiveBackground: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: 40, height: 40)
+            .background(Color.white.opacity(active ? 0.22 : 0), in: Circle())
+            .frame(height: 50)
+            .contentShape(Rectangle())
+            .animation(.easeInOut(duration: 0.2), value: active)
+    }
+}
+
 struct QueueList: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var player: Player
@@ -449,6 +467,7 @@ struct QueueList: View {
                 ForEach(Array(upcoming.enumerated()), id: \.offset) { offset, id in
                     if let track = library.track(id) {
                         Button { player.jump(to: player.index + 1 + offset) } label: { row(track) }
+                            .buttonStyle(PressStyle())
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))

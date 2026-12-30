@@ -23,10 +23,13 @@ struct RootView: View {
             }
             if ui.showPlayer && player.current != nil {
                 NowPlayingView()
-                    .transition(.move(edge: .bottom))
+                    // The full screen height: .move(edge:) ignores the safe areas the background
+                    // bleeds into, and left a strip behind before removing the view.
+                    .transition(.offset(y: UIScreen.main.bounds.height))
                     .zIndex(2)
             }
         }
+        .overlay(alignment: .top) { ToastView() }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .animation(.spring(response: 0.4, dampingFraction: 0.9), value: ui.showPlayer)
         .animation(.easeInOut(duration: 0.18), value: ui.tab)
@@ -257,10 +260,12 @@ struct SelectionBar: View {
         return VStack(spacing: 10) {
             HStack {
                 Button(tr("Cancelar")) { ui.selection = nil }
+                    .buttonStyle(TextPressStyle())
                 Spacer()
                 Text(songCount(ids.count)).font(.inter(14, .bold))
                 Spacer()
                 Button(tr("Todas")) { ui.selection?.ids.formUnion(selection.scope) }
+                    .buttonStyle(TextPressStyle())
             }
             .font(.inter(14, .semibold))
             HStack(spacing: 0) {

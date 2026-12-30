@@ -98,6 +98,32 @@ final class Library: ObservableObject {
 
     var favorites: [Track] { tracks.filter { data.favorites.contains($0.id) } }
     var history: [Track] { tracks(data.history) }
+    // Most played in the last 7 days, the latest play breaking ties.
+    var weekTop: [Track] {
+        let now = Date()
+        let week = data.recentPlays.mapValues { $0.filter { now.timeIntervalSince($0) < 7 * 86400 } }
+            .filter { !$0.value.isEmpty }
+        return tracks.filter { week[$0.id] != nil }.sorted {
+            let a = week[$0.id] ?? [], b = week[$1.id] ?? []
+            return a.count != b.count ? a.count > b.count : (a.max() ?? now) > (b.max() ?? now)
+        }
+    }
+
+    // Songs not heard for two weeks, starting with a different one each day.
+    // Ones you have played or marked as favorite come before the rest.
+    var rediscover: [Track] {
+        let old = Date().addingTimeInterval(-14 * 86400)
+        let latest = Set(data.history.prefix(20))
+        let forgotten = tracks.filter {
+            !latest.contains($0.id) && (data.lastPlayed[$0.id] ?? .distantPast) < old
+        }
+        let known = forgotten.filter { data.playCounts[$0.id] != nil || data.favorites.contains($0.id) }
+        let pool = (known.isEmpty ? forgotten.filter { $0.added < old } : known).sorted { $0.id < $1.id }
+        guard !pool.isEmpty else { return [] }
+        let start = Int(Date().timeIntervalSince1970 / 86400) % pool.count
+        return Array(pool[start...] + pool[..<start])
+    }
+
     var recentlyAdded: [Track] { tracks.sorted { $0.added > $1.added } }
     var mostPlayed: [Track] {
         tracks.filter { (data.playCounts[$0.id] ?? 0) > 0 }
@@ -523,6 +549,8 @@ final class Library: ObservableObject {
         updated.history.removeAll { ids.contains($0) }
         for id in ids {
             updated.playCounts[id] = nil
+            updated.recentPlays[id] = nil
+            updated.lastPlayed[id] = nil
             updated.edits[id] = nil
         }
         for i in updated.playlists.indices { updated.playlists[i].trackIDs.removeAll { ids.contains($0) } }
@@ -536,6 +564,7 @@ final class Library: ObservableObject {
     func setFavorite(_ ids: [String], _ favorite: Bool) {
         if favorite { data.favorites.formUnion(ids) } else { data.favorites.subtract(ids) }
         saveUserData()
+        Toast.shared.show(tr(favorite ? "Añadida a favoritos" : "Quitada de favoritos"))
     }
 
     func add(_ ids: [String], to playlistID: UUID) {
@@ -543,6 +572,7 @@ final class Library: ObservableObject {
         let present = Set(data.playlists[i].trackIDs)
         data.playlists[i].trackIDs += ids.filter { !present.contains($0) }
         saveUserData()
+        Toast.shared.show(tr("Añadida a la lista"))
     }
 
     func remove(_ ids: Set<String>, from playlistID: UUID) {
@@ -556,8 +586,10 @@ final class Library: ObservableObject {
     func isFavorite(_ id: String) -> Bool { data.favorites.contains(id) }
 
     func toggleFavorite(_ id: String) {
-        if data.favorites.remove(id) == nil { data.favorites.insert(id) }
+        let added = data.favorites.remove(id) == nil
+        if added { data.favorites.insert(id) }
         saveUserData()
+        Toast.shared.show(tr(added ? "Añadida a favoritos" : "Quitada de favoritos"))
     }
 
     func registerPlay(_ id: String) {
@@ -566,6 +598,11 @@ final class Library: ObservableObject {
         updated.history.insert(id, at: 0)
         if updated.history.count > 100 { updated.history.removeLast(updated.history.count - 100) }
         updated.playCounts[id, default: 0] += 1
+        let now = Date()
+        updated.lastPlayed[id] = now
+        updated.recentPlays = updated.recentPlays.mapValues { $0.filter { now.timeIntervalSince($0) < 7 * 86400 } }
+            .filter { !$0.value.isEmpty }
+        updated.recentPlays[id, default: []].append(now)
         data = updated
         saveUserData()
     }
@@ -660,6 +697,14 @@ final class Library: ObservableObject {
         for (id, count) in backup.data.playCounts {
             let key = match(id)
             merged.playCounts[key] = max(merged.playCounts[key] ?? 0, count)
+        }
+        for (id, dates) in backup.data.recentPlays {
+            let key = match(id)
+            merged.recentPlays[key] = Array(Set((merged.recentPlays[key] ?? []) + dates)).sorted()
+        }
+        for (id, date) in backup.data.lastPlayed {
+            let key = match(id)
+            merged.lastPlayed[key] = max(merged.lastPlayed[key] ?? date, date)
         }
         for (id, edit) in backup.data.edits where merged.edits[match(id)] == nil { merged.edits[match(id)] = edit }
         data = merged

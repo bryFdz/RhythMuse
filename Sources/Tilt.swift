@@ -9,7 +9,9 @@ import SwiftUI
 enum TiltGroup: String, CaseIterable {
     case full, square
 
-    var title: String { self == .full ? "Flagship / Póster" : "Clásico / Tocadiscos" }
+    var title: String {
+        self == .full ? "Flagship / \(tr("Póster"))" : "\(tr("Clásico")) / \(tr("Tocadiscos"))"
+    }
 }
 
 enum TiltLayer: String, CaseIterable {

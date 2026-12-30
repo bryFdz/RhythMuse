@@ -110,12 +110,12 @@ final class Player: ObservableObject {
         play(tracks, startAt: Int.random(in: 0..<tracks.count), shuffle: true)
     }
 
-    func playNext(_ id: String) { insert([id], at: index + 1) }
+    func playNext(_ id: String) { insert([id], at: index + 1, next: true) }
     func addToQueue(_ id: String) { insert([id], at: queue.count) }
-    func playNext(_ ids: [String]) { insert(ids, at: index + 1) }
+    func playNext(_ ids: [String]) { insert(ids, at: index + 1, next: true) }
     func addToQueue(_ ids: [String]) { insert(ids, at: queue.count) }
 
-    private func insert(_ ids: [String], at position: Int) {
+    private func insert(_ ids: [String], at position: Int, next: Bool = false) {
         if queue.isEmpty {
             let list = library.tracks(ids)
             if !list.isEmpty { play(list) }
@@ -123,6 +123,11 @@ final class Player: ObservableObject {
         }
         queue.insert(contentsOf: ids, at: min(position, queue.count))
         originalQueue.append(contentsOf: ids)
+        if !next {
+            Toast.shared.show(ids.count == 1 ? tr("Añadida a la cola") : trf("%d añadidas a la cola", ids.count))
+        } else {
+            Toast.shared.show(tr("Sonará a continuación"))
+        }
     }
 
     func setUpcoming(_ ids: [String]) {

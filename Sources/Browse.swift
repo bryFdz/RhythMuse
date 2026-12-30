@@ -91,7 +91,7 @@ struct SearchView: View {
             SectionTitle(title: tr("Artistas"))
             ForEach(library.artists) { artist in
                 NavigationLink(value: Route.artist(artist.name)) { GroupRow(group: artist, round: true) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
             }
         }
     }
@@ -119,7 +119,7 @@ struct SearchView: View {
             SectionTitle(title: tr("Artistas"))
             ForEach(artists) { artist in
                 NavigationLink(value: Route.artist(artist.name)) { GroupRow(group: artist, round: true) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
             }
         }
         if !albums.isEmpty {
@@ -203,13 +203,13 @@ struct LibraryView: View {
         case .artists:
             ForEach(library.artists.filter { matches($0.name) }) { group in
                 NavigationLink(value: Route.artist(group.name)) { GroupRow(group: group, round: true) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
             }
         case .playlists: playlistGrid
         case .genres:
             ForEach(library.genres.filter { matches($0.name) }) { group in
                 NavigationLink(value: Route.genre(group.name)) { GroupRow(group: group) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
             }
         case .history: songList(library.history.filter { matches($0.title) || matches($0.artist) })
         }

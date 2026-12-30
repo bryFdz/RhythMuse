@@ -59,6 +59,25 @@ struct LikedCover: View {
 
 // MARK: Botones
 
+@MainActor
+enum Haptics {
+    private static let generator = UIImpactFeedbackGenerator(style: .soft)
+    static func tap() { generator.impactOccurred() }
+}
+
+// Shared by every button style, so they all react the same way.
+struct PressEffect: ViewModifier {
+    let pressed: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(pressed ? 0.9 : 1)
+            .opacity(pressed ? 0.7 : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.5), value: pressed)
+            .onChange(of: pressed) { if $0 { Haptics.tap() } }
+    }
+}
+
 struct PillStyle: ButtonStyle {
     var filled = true
 
@@ -69,17 +88,22 @@ struct PillStyle: ButtonStyle {
             .frame(height: 38)
             .foregroundStyle(filled ? Color.black : Color.white)
             .background(filled ? Color(white: 0.85) : Color.white.opacity(0.14), in: Capsule())
-            .scaleEffect(configuration.isPressed ? 0.95 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: configuration.isPressed)
+            .modifier(PressEffect(pressed: configuration.isPressed))
     }
 }
 
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(PressEffect(pressed: configuration.isPressed))
+    }
+}
+
+// For plain text buttons: keeps the accent color.
+struct TextPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.85 : 1)
-            .opacity(configuration.isPressed ? 0.7 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.5), value: configuration.isPressed)
+            .foregroundStyle(.tint)
+            .modifier(PressEffect(pressed: configuration.isPressed))
     }
 }
 
@@ -135,6 +159,7 @@ struct SearchField: View {
                 .submitLabel(.search)
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.dim) }
+                    .buttonStyle(PressStyle())
             }
         }
         .padding(.horizontal, 18)
@@ -156,7 +181,7 @@ struct SectionTitle: View {
                     Spacer()
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
         } else {
             Text(title).font(.inter(18, .bold)).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -287,7 +312,7 @@ struct TrackRow: View {
                 guard value.startLocation.x > 32, abs(width) >= threshold,
                       abs(width) > abs(value.translation.height) * 1.5 else { return }
                 if width > 0 { player.playNext(track.id) } else { library.toggleFavorite(track.id) }
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                Haptics.tap()
             }
     }
 
