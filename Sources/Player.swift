@@ -59,8 +59,13 @@ final class Player: ObservableObject {
     init(library: Library) {
         self.library = library
         if let saved = UserDefaults.standard.array(forKey: "gains") as? [Double], saved.count == 10 {
-            gains = saved.map { Float($0) }
+            gains = saved.map { min(max(Float($0), -12), 12) }
         }
+        rate = min(max(rate, 0.5), 1.5)
+        pitch = min(max(pitch, -6), 6)
+        bass = min(max(bass, 0), 12)
+        space = min(max(space, 0), 60)
+        crossfade = min(max(crossfade, 0), 12)
         engine.attach(deckMixer)
         engine.attach(timePitch)
         engine.attach(eq)
@@ -513,19 +518,19 @@ final class Player: ObservableObject {
 
     func setPitch(_ value: Double) {
         pitch = min(max(value, -6), 6)
-        UserDefaults.standard.set(value, forKey: "pitch")
+        UserDefaults.standard.set(pitch, forKey: "pitch")
         applyEffects()
     }
 
     func setBass(_ value: Double) {
         bass = min(max(value, 0), 12)
-        UserDefaults.standard.set(value, forKey: "bass")
+        UserDefaults.standard.set(bass, forKey: "bass")
         applyEffects()
     }
 
     func setSpace(_ value: Double) {
         space = min(max(value, 0), 60)
-        UserDefaults.standard.set(value, forKey: "space")
+        UserDefaults.standard.set(space, forKey: "space")
         applyEffects()
     }
 
