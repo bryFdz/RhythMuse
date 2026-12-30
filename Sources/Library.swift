@@ -306,7 +306,7 @@ final class Library: ObservableObject {
             revision += 1
             return true
         } catch {
-            print("RhythMuse lyrics import failed: \\(error.localizedDescription)")
+            print("RhythMuse lyrics import failed: \(error.localizedDescription)")
             return false
         }
     }
@@ -318,7 +318,7 @@ final class Library: ObservableObject {
             revision += 1
             return true
         } catch {
-            print("RhythMuse lyrics save failed: \\(error.localizedDescription)")
+            print("RhythMuse lyrics save failed: \(error.localizedDescription)")
             return false
         }
     }
