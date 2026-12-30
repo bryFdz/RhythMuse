@@ -21,6 +21,7 @@ final class LyricsBatch: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
         task = Task {
             await run(library)
+            if Task.isCancelled { message = tr("Descarga cancelada") }
             running = false
             UIApplication.shared.isIdleTimerDisabled = false
         }
@@ -37,12 +38,13 @@ final class LyricsBatch: ObservableObject {
         }
         total = pending.count
         var errors = 0
+        var saveErrors = 0
         for track in pending {
             if Task.isCancelled { break }
             do {
                 if let text = try await LRCLib.fetch(title: track.title, artist: track.artist, duration: track.duration) {
-                    library.saveLyrics(text, for: track)
-                    found += 1
+                    if library.saveLyrics(text, for: track) { found += 1 }
+                    else { saveErrors += 1 }
                 }
                 errors = 0
             } catch {
@@ -55,7 +57,13 @@ final class LyricsBatch: ObservableObject {
             done += 1
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
-        message = total == 0 ? tr("No faltan letras") : trf("Letras nuevas: %d de %d", found, total)
+        if Task.isCancelled {
+            message = tr("Descarga cancelada")
+        } else if saveErrors > 0 {
+            message = trf("Letras nuevas: %d de %d. No se pudieron guardar: %d", found, total, saveErrors)
+        } else {
+            message = total == 0 ? tr("No faltan letras") : trf("Letras nuevas: %d de %d", found, total)
+        }
     }
 }
 
