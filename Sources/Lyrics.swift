@@ -147,7 +147,8 @@ struct LyricsView: View {
         .fileImporter(isPresented: $picking,
                       allowedContentTypes: [UTType(filenameExtension: "lrc") ?? .plainText, .plainText]) { result in
             if case .success(let url) = result, let track = player.current {
-                library.setLyrics(from: url, for: track)
+                message = library.setLyrics(from: url, for: track)
+                    ? "" : tr("No se pudo guardar el archivo de letra.")
             }
         }
     }
@@ -159,7 +160,9 @@ struct LyricsView: View {
         Task {
             do {
                 if let text = try await LRCLib.fetch(title: track.title, artist: track.artist, duration: track.duration) {
-                    library.saveLyrics(text, for: track)
+                    if !library.saveLyrics(text, for: track) {
+                        message = tr("Se encontró la letra, pero no se pudo guardar.")
+                    }
                 } else {
                     message = tr("No se encontró. Revisa el título y el artista del archivo.")
                 }
