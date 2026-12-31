@@ -7,6 +7,10 @@ enum Keys {
     static var apiHash: String { read("telegramApiHash") }
     static var hasTelegram: Bool { apiID > 0 && !apiHash.isEmpty }
 
+    static var spotifyID: String { read("spotifyClientId") }
+    static var spotifySecret: String { read("spotifyClientSecret") }
+    static var hasSpotify: Bool { !spotifyID.isEmpty && !spotifySecret.isEmpty }
+
     static func read(_ name: String) -> String {
         (UserDefaults.standard.string(forKey: name) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }

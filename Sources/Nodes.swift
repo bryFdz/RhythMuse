@@ -2,10 +2,13 @@ import SwiftUI
 
 // Each node is one step against an HTTP JSON API or a direct link.
 // Search -> (optional) Files -> (optional) Download into the library; Link -> Download.
-// Song (or Search) -> YouTube Music -> Telegram sends the link of the full song to a chat.
+// Song (or Search) -> YouTube Music, Spotify or Deezer -> Telegram sends the song link to a chat.
 
 enum NodeKind: String, Codable, CaseIterable {
-    case search, files, download, link, song, youtube, telegram
+    case search, files, download, link, song, youtube, spotify, deezer, telegram
+
+    static let sources: [NodeKind] = [.youtube, .spotify, .deezer]
+    var isSource: Bool { Self.sources.contains(self) }
 
     var title: String {
         switch self {
@@ -15,6 +18,8 @@ enum NodeKind: String, Codable, CaseIterable {
         case .link: return tr("Enlace")
         case .song: return tr("Canción")
         case .youtube: return "YouTube Music"
+        case .spotify: return "Spotify"
+        case .deezer: return "Deezer"
         case .telegram: return "Telegram"
         }
     }
@@ -27,6 +32,8 @@ enum NodeKind: String, Codable, CaseIterable {
         case .link: return "link"
         case .song: return "music.note"
         case .youtube: return "play.rectangle"
+        case .spotify: return "dot.radiowaves.left.and.right"
+        case .deezer: return "waveform"
         case .telegram: return "paperplane"
         }
     }
@@ -47,7 +54,7 @@ struct FlowNode: Identifiable, Codable, Equatable {
     var audioURL = ""         // template with {id} and {name}
     var extensions = "mp3,m4a,flac"
     var folder = "Downloads"
-    var query = "{artist} {title}"              // YouTube Music: words to search
+    var query = "{artist} {title}"              // music sources: words to search
     var message = "{artist} - {title}\n{link}"   // Telegram: text that is sent
     var chatId = ""                             // Telegram: empty means ask every time
     var chatName = ""
@@ -55,16 +62,16 @@ struct FlowNode: Identifiable, Codable, Equatable {
     var y: Double = 20
     var next: UUID? = nil
 
-    var hasInput: Bool { [.files, .download, .youtube, .telegram].contains(kind) }
+    var hasInput: Bool { kind.isSource || [.files, .download, .telegram].contains(kind) }
     var hasOutput: Bool { kind != .download && kind != .telegram }
     var canRun: Bool { [.search, .link, .song].contains(kind) }
 
     func accepts(_ target: NodeKind) -> Bool {
         switch kind {
-        case .search: return [.files, .download, .youtube].contains(target)
+        case .search: return target.isSource || [.files, .download].contains(target)
         case .files, .link: return target == .download
-        case .song: return target == .youtube
-        case .youtube: return target == .telegram
+        case .song: return target.isSource
+        case .youtube, .spotify, .deezer: return target == .telegram
         case .download, .telegram: return false
         }
     }
@@ -90,9 +97,10 @@ struct FlowNode: Identifiable, Codable, Equatable {
             if target == nil { list.append(tr("Sin conectar a una descarga")) }
         }
         if kind == .link && target == nil { list.append(tr("Sin conectar a una descarga")) }
-        if kind == .song && target == nil { list.append(tr("Sin conectar a YouTube Music")) }
-        if kind == .youtube {
-            if Keys.youtube.isEmpty { list.append(tr("Falta tu clave de YouTube.")) }
+        if kind == .song && target == nil { list.append(tr("Sin conectar a una fuente de música")) }
+        if kind.isSource {
+            if kind == .youtube && Keys.youtube.isEmpty { list.append(tr("Falta tu clave de YouTube.")) }
+            if kind == .spotify && !Keys.hasSpotify { list.append(tr("Sin claves de Spotify: enviará un enlace de búsqueda")) }
             if !query.contains("{title}") { list.append(tr("Falta {title} en la búsqueda")) }
             if target == nil { list.append(tr("Sin conectar a Telegram")) }
         }
@@ -327,6 +335,7 @@ enum FlowRunner {
 }
 
 struct SendRoute {
+    var source = NodeKind.youtube
     var query = "{artist} {title}"
     var message = "{artist} - {title}\n{link}"
     var chat: TelegramChat? = nil
@@ -352,10 +361,24 @@ final class FlowStore: ObservableObject {
 
     init() {
         load()
-        // The send chain appears on the canvas once; deleting it is respected afterwards.
-        if !UserDefaults.standard.bool(forKey: "sendFlowAdded") {
-            UserDefaults.standard.set(true, forKey: "sendFlowAdded")
+        // The send nodes appear on the canvas once; deleting them is respected afterwards.
+        let added = UserDefaults.standard.bool(forKey: "sendFlowAdded")
+        if !added {
             if !nodes.contains(where: { $0.kind == .telegram }) { addSendFlow() }
+        } else if !UserDefaults.standard.bool(forKey: "sourceNodesAdded") {
+            addMissingSources()
+        }
+        UserDefaults.standard.set(true, forKey: "sendFlowAdded")
+        UserDefaults.standard.set(true, forKey: "sourceNodesAdded")
+    }
+
+    // For canvases made before Spotify and Deezer existed: put them beside YouTube Music.
+    private func addMissingSources() {
+        guard let first = nodes.first(where: { $0.kind == .youtube }) else { return }
+        for (column, kind) in [NodeKind.spotify, .deezer].enumerated() where !nodes.contains(where: { $0.kind == kind }) {
+            var node = FlowNode(kind: kind, name: kind.title, x: first.x + Double(column + 1) * 220, y: first.y)
+            node.next = first.next
+            nodes.append(node)
         }
     }
 
@@ -372,25 +395,31 @@ final class FlowStore: ObservableObject {
 
     func addSendFlow() {
         let row = nodes.isEmpty ? 20 : freeRow
-        let chat = FlowNode(kind: .telegram, name: "Telegram", x: 20, y: row + 280)
-        var match = FlowNode(kind: .youtube, name: "YouTube Music", x: 20, y: row + 140)
-        match.next = chat.id
-        var song = FlowNode(kind: .song, name: tr("Canción"), x: 20, y: row)
-        song.next = match.id
-        nodes += [song, match, chat]
+        let chat = FlowNode(kind: .telegram, name: "Telegram", x: 240, y: row + 280)
+        let matchers = NodeKind.sources.enumerated().map { column, kind -> FlowNode in
+            var node = FlowNode(kind: kind, name: kind.title, x: 20 + Double(column) * 220, y: row + 140)
+            node.next = chat.id
+            return node
+        }
+        var song = FlowNode(kind: .song, name: tr("Canción"), x: 240, y: row)
+        song.next = matchers.first?.id
+        nodes += [song] + matchers + [chat]
     }
 
-    // What "Send to…" should do: the given YouTube Music node, or the best chain on the canvas.
+    // What "Send to…" should do: the given source node, or the one Song is connected to.
     func route(from id: UUID? = nil) -> SendRoute {
         func chat(after node: FlowNode) -> FlowNode? {
             nodes.first { $0.id == node.next && $0.kind == .telegram }
         }
-        let matchers = nodes.filter { $0.kind == .youtube }
+        let matchers = nodes.filter(\.kind.isSource)
+        let wired = nodes.filter { $0.kind == .song }.compactMap { song in matchers.first { $0.id == song.next } }.first
         let match = matchers.first { $0.id == id }
+            ?? wired
             ?? matchers.first { chat(after: $0)?.chatId.isEmpty == false }
             ?? matchers.first { chat(after: $0) != nil }
         var route = SendRoute()
         guard let match else { return route }
+        route.source = match.kind
         route.query = match.query
         if let target = chat(after: match) {
             route.message = target.message

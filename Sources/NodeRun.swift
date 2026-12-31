@@ -17,7 +17,7 @@ struct FlowRunView: View {
 
     private func node(_ id: UUID?) -> FlowNode? { nodes.first { $0.id == id } }
     private var filesNode: FlowNode? { node(start.next).flatMap { $0.kind == .files ? $0 : nil } }
-    private var matchNode: FlowNode? { node(start.next).flatMap { $0.kind == .youtube ? $0 : nil } }
+    private var matchNode: FlowNode? { node(start.next).flatMap { $0.kind.isSource ? $0 : nil } }
     private var downloadNode: FlowNode? {
         let after = node(filesNode?.next ?? start.next)
         return after?.kind == .download ? after : nil
@@ -28,7 +28,7 @@ struct FlowRunView: View {
             List {
                 if start.kind == .song {
                     if matchNode == nil {
-                        Text(tr("Sin conectar a YouTube Music"))
+                        Text(tr("Sin conectar a una fuente de música"))
                     } else {
                         TextField(tr("Artista"), text: $artist)
                         TextField(tr("Título"), text: $title)

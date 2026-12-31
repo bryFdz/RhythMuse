@@ -95,9 +95,11 @@ struct NodeEditor: View {
         case .song:
             Text(tr("Es la canción que eliges en Explorar o en los charts. Pulsa ▶ en el lienzo para probar con otra."))
                 .font(.footnote).foregroundStyle(.secondary)
-        case .youtube:
+        case .youtube, .spotify:
             field(tr("Qué buscar (usa {artist} y {title})"), $node.query)
             keysLink
+        case .deezer:
+            field(tr("Qué buscar (usa {artist} y {title})"), $node.query)
         case .telegram:
             Section {
                 LabeledContent("Chat", value: node.chatId.isEmpty ? tr("Preguntar al enviar") : node.chatName)

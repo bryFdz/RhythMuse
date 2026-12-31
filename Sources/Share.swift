@@ -6,17 +6,17 @@ struct SongRef: Identifiable, Equatable {
     var id: String { [artist, title].filter { !$0.isEmpty }.joined(separator: " - ") }
 }
 
-// "Send to…": find the full song on YouTube Music, then copy the link or send it to a Telegram chat.
+// "Send to…": find the song in the source the nodes point to, then copy the link or send it to a Telegram chat.
 struct SendView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var telegram = Telegram.shared
     let song: SongRef
-    var matcher: UUID? = nil     // YouTube Music node to follow; nil picks one from the canvas
+    var matcher: UUID? = nil     // source node to follow; nil picks one from the canvas
 
     @State private var route = SendRoute()
     @State private var preset: TelegramChat? = nil
-    @State private var matches: [YouTubeMatch] = []
-    @State private var chosen: YouTubeMatch? = nil
+    @State private var matches: [SongMatch] = []
+    @State private var chosen: SongMatch? = nil
     @State private var loading = false
     @State private var message = ""
     @State private var choosingChat = false
@@ -55,7 +55,8 @@ struct SendView: View {
     }
 
     @ViewBuilder private var results: some View {
-        if Keys.youtube.isEmpty {
+        Text(route.source.title).font(.inter(15, .bold)).frame(maxWidth: .infinity, alignment: .leading)
+        if route.source == .youtube && Keys.youtube.isEmpty {
             Text(tr("Falta tu clave de YouTube.")).font(.inter(14, .medium)).foregroundStyle(Theme.dim)
         }
         if loading { ProgressView() }
@@ -68,7 +69,7 @@ struct SendView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(match.title).font(.inter(14, .semibold)).lineLimit(2)
-                        Text(match.channel).font(.inter(12, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
+                        Text(match.subtitle).font(.inter(12, .medium)).foregroundStyle(Theme.dim).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: chosen == match ? "checkmark.circle.fill" : "circle")
@@ -109,14 +110,14 @@ struct SendView: View {
     }
 
     private func search() async {
-        guard !Keys.youtube.isEmpty else {
+        guard route.source != .youtube || !Keys.youtube.isEmpty else {
             setup = true
             return
         }
         loading = true
         message = ""
         do {
-            matches = try await YouTube.search(SendRoute.fill(route.query, song))
+            matches = try await MusicSource.search(route.source, SendRoute.fill(route.query, song))
             chosen = matches.first
             if matches.isEmpty { message = tr("Sin resultados") }
         } catch {
@@ -247,6 +248,8 @@ struct ShareSetup: View {
     @AppStorage("youtubeKey") private var youtubeKey = ""
     @AppStorage("telegramApiId") private var apiID = ""
     @AppStorage("telegramApiHash") private var apiHash = ""
+    @AppStorage("spotifyClientId") private var spotifyID = ""
+    @AppStorage("spotifyClientSecret") private var spotifySecret = ""
     @State private var answer = ""
 
     var body: some View {
@@ -258,6 +261,10 @@ struct ShareSetup: View {
                         field("YouTube API key", $youtubeKey, secret: true)
                         field("Telegram api_id", $apiID, keyboard: .numberPad)
                         field("Telegram api_hash", $apiHash, secret: true)
+                        field("Spotify Client ID", $spotifyID)
+                        field("Spotify Client Secret", $spotifySecret, secret: true)
+                        Text(tr("Spotify solo permite su API a cuentas Premium. Es opcional."))
+                            .font(.inter(12)).foregroundStyle(Theme.dim)
                         Text(tr("Se guardan solo en este teléfono.")).font(.inter(12)).foregroundStyle(Theme.dim)
                     }
                 }

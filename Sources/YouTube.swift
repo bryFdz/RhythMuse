@@ -1,17 +1,5 @@
 import Foundation
 
-struct YouTubeMatch: Identifiable, Equatable {
-    let id: String
-    let title: String
-    let channel: String
-
-    // Plain youtube.com: iOS sends music.youtube.com to the YouTube Music App Store page when the app is missing.
-    var link: String { "https://www.youtube.com/watch?v=\(id)" }
-    var thumbnail: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") }
-    // "Artist - Topic" channels hold the official audio that YouTube Music plays.
-    var official: Bool { channel.hasSuffix(" - Topic") }
-}
-
 // Official YouTube Data API with the user's own key. Each search uses one of the 100 daily ones.
 @MainActor
 enum YouTube {
@@ -28,14 +16,9 @@ enum YouTube {
         struct Body: Decodable { let message: String }
         let error: Body
     }
-    struct APIError: LocalizedError {
-        let text: String
-        var errorDescription: String? { text }
-    }
+    private static var cache: [String: [SongMatch]] = [:]
 
-    private static var cache: [String: [YouTubeMatch]] = [:]
-
-    static func search(_ term: String) async throws -> [YouTubeMatch] {
+    static func search(_ term: String) async throws -> [SongMatch] {
         if let saved = cache[term] { return saved }
         var components = URLComponents(string: "https://www.googleapis.com/youtube/v3/search")!
         components.queryItems = [
@@ -50,14 +33,19 @@ enum YouTube {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else {
             let reason = (try? JSONDecoder().decode(Failure.self, from: data))?.error.message ?? ""
-            throw APIError(text: "YouTube (HTTP \(code)) \(plain(reason))")
+            throw SourceError(text: "YouTube (HTTP \(code)) \(plain(reason))")
         }
         let found = try JSONDecoder().decode(Response.self, from: data).items.compactMap { item in
             item.id.videoId.map {
-                YouTubeMatch(id: $0, title: plain(item.snippet.title), channel: plain(item.snippet.channelTitle))
+                // Plain youtube.com: iOS sends music.youtube.com to the App Store when the app is missing.
+                SongMatch(id: $0, title: plain(item.snippet.title), subtitle: plain(item.snippet.channelTitle),
+                          link: "https://www.youtube.com/watch?v=\($0)",
+                          thumbnail: URL(string: "https://i.ytimg.com/vi/\($0)/mqdefault.jpg"))
             }
         }
-        let sorted = found.filter(\.official) + found.filter { !$0.official }
+        // "Artist - Topic" channels hold the official audio that YouTube Music plays.
+        let official = { (match: SongMatch) in match.subtitle.hasSuffix(" - Topic") }
+        let sorted = found.filter(official) + found.filter { !official($0) }
         cache[term] = sorted
         return sorted
     }

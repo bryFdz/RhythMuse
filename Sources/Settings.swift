@@ -41,7 +41,7 @@ struct SettingsView: View {
                 link(.customize, tr("Personalizar"), tr("Estilo del reproductor, color y portadas"), "paintbrush.fill")
                 link(.storage, tr("Almacenamiento"), tr("Cuánto ocupa tu música"), "internaldrive.fill")
                 link(.nodes, tr("Nodos"), tr("Conecta APIs y descarga música (experimental)"), "point.3.connected.trianglepath.dotted")
-                link(.sharing, tr("Enviar a…"), tr("Claves de YouTube y cuenta de Telegram"), "paperplane.fill")
+                link(.sharing, tr("Enviar a…"), tr("Claves de música y cuenta de Telegram"), "paperplane.fill")
                 LyricsBatchCard()
                 BackupCard()
                 Card {
