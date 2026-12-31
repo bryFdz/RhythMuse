@@ -24,6 +24,7 @@ struct NodeEditor: View {
     @State private var listPath = ""
     @State private var count = 0
     @State private var first: Any? = nil
+    @State private var choosingChat = false
 
     private var draft: [FlowNode] { store.nodes.map { $0.id == node.id ? node : $0 } }
     private var targets: [FlowNode] { store.nodes.filter { $0.id != node.id && node.accepts($0.kind) } }
@@ -91,6 +92,39 @@ struct NodeEditor: View {
             field(tr("Cabeceras (Nombre: valor)"), $node.headers)
         case .download:
             field(tr("Carpeta dentro de Music"), $node.folder)
+        case .song:
+            Text(tr("Es la canción que eliges en Explorar o en los charts. Pulsa ▶ en el lienzo para probar con otra."))
+                .font(.footnote).foregroundStyle(.secondary)
+        case .youtube:
+            field(tr("Qué buscar (usa {artist} y {title})"), $node.query)
+            keysLink
+        case .telegram:
+            Section {
+                LabeledContent("Chat", value: node.chatId.isEmpty ? tr("Preguntar al enviar") : node.chatName)
+                Button(tr("Elegir chat")) { choosingChat = true }
+                    .sheet(isPresented: $choosingChat) {
+                        ChooseChatView { chat in
+                            node.chatId = String(chat.id)
+                            node.chatName = chat.title
+                        }
+                    }
+                if !node.chatId.isEmpty {
+                    Button(tr("Preguntar al enviar")) {
+                        node.chatId = ""
+                        node.chatName = ""
+                    }
+                }
+            }
+            field(tr("Mensaje (usa {artist}, {title} y {link})"), $node.message)
+            keysLink
+        }
+    }
+
+    private var keysLink: some View {
+        NavigationLink(tr("Claves y cuenta")) {
+            ScrollView { ShareSetup().padding(20) }
+                .background(Theme.background)
+                .foregroundStyle(.white)
         }
     }
 

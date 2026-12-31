@@ -3,7 +3,7 @@ import SwiftUI
 struct SongRef: Identifiable, Equatable {
     let title: String
     let artist: String
-    var id: String { "\(artist) - \(title)" }
+    var id: String { [artist, title].filter { !$0.isEmpty }.joined(separator: " - ") }
 }
 
 // "Send to…": find the full song on YouTube Music, then copy the link or send it to a Telegram chat.
@@ -11,7 +11,10 @@ struct SendView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var telegram = Telegram.shared
     let song: SongRef
+    var matcher: UUID? = nil     // YouTube Music node to follow; nil picks one from the canvas
 
+    @State private var route = SendRoute()
+    @State private var preset: TelegramChat? = nil
     @State private var matches: [YouTubeMatch] = []
     @State private var chosen: YouTubeMatch? = nil
     @State private var loading = false
@@ -33,7 +36,8 @@ struct SendView: View {
                     }
                     .buttonStyle(PillStyle())
                 } else if choosingChat, let chosen {
-                    ChatPicker(text: "\(song.id)\n\(chosen.link)", back: { choosingChat = false }, done: { dismiss() })
+                    SendStep(text: SendRoute.fill(route.message, song, link: chosen.link), preset: preset,
+                             back: { choosingChat = false }, done: { dismiss() })
                 } else {
                     results
                 }
@@ -44,7 +48,10 @@ struct SendView: View {
         .background(Theme.background)
         .foregroundStyle(.white)
         .overlay(alignment: .top) { ToastView() }
-        .task { await search() }
+        .task {
+            route = FlowStore().route(from: matcher)
+            await search()
+        }
     }
 
     @ViewBuilder private var results: some View {
@@ -80,8 +87,19 @@ struct SendView: View {
                     Toast.shared.show(tr("Enlace copiado"))
                 }
                 .buttonStyle(PillStyle(filled: false))
-                Button("Telegram") { choosingChat = true }
-                    .buttonStyle(PillStyle())
+                Button(route.chat.map { trf("Enviar a %@", $0.title) } ?? "Telegram") {
+                    preset = route.chat
+                    choosingChat = true
+                }
+                .buttonStyle(PillStyle())
+            }
+            if route.chat != nil {
+                Button(tr("Otro chat")) {
+                    preset = nil
+                    choosingChat = true
+                }
+                .font(.inter(13, .semibold))
+                .buttonStyle(TextPressStyle())
             }
         }
         Button(tr("Claves y cuenta")) { setup = true }
@@ -98,7 +116,7 @@ struct SendView: View {
         loading = true
         message = ""
         do {
-            matches = try await YouTube.search("\(song.artist) \(song.title)")
+            matches = try await YouTube.search(SendRoute.fill(route.query, song))
             chosen = matches.first
             if matches.isEmpty { message = tr("Sin resultados") }
         } catch {
@@ -108,26 +126,66 @@ struct SendView: View {
     }
 }
 
-private struct ChatPicker: View {
+// Sends the text to the preset chat as soon as Telegram is ready, or to the one tapped.
+private struct SendStep: View {
     @ObservedObject private var telegram = Telegram.shared
     let text: String
+    let preset: TelegramChat?
     let back: () -> Void
     let done: () -> Void
 
-    @State private var query = ""
-    @State private var chats: [TelegramChat] = []
     @State private var sending: Int64? = nil
     @State private var message = ""
+    @State private var tried = false
 
     var body: some View {
         VStack(spacing: 14) {
             Button(tr("Atrás"), action: back).font(.inter(14, .semibold)).buttonStyle(TextPressStyle())
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if !message.isEmpty { Text(message).font(.inter(13)).foregroundStyle(Theme.dim) }
+            ChatList(sending: sending, pick: send)
+        }
+        .task(id: telegram.step == .ready) {
+            guard telegram.step == .ready, !tried, let preset else { return }
+            tried = true
+            send(to: preset)
+        }
+    }
+
+    private func send(to chat: TelegramChat) {
+        guard sending == nil else { return }
+        sending = chat.id
+        message = ""
+        Task {
+            do {
+                let sent = try await telegram.send(text, to: chat)
+                Toast.shared.show(sent ? trf("Enviado a %@", chat.title) : tr("Se enviará cuando haya conexión"))
+                done()
+            } catch {
+                message = Telegram.describe(error)
+            }
+            sending = nil
+        }
+    }
+}
+
+// The user's chats, or the sign-in steps if there is no session yet.
+private struct ChatList: View {
+    @ObservedObject private var telegram = Telegram.shared
+    var sending: Int64? = nil
+    let pick: (TelegramChat) -> Void
+
+    @State private var query = ""
+    @State private var chats: [TelegramChat] = []
+    @State private var message = ""
+
+    var body: some View {
+        VStack(spacing: 14) {
             if telegram.step == .ready {
                 SearchField(prompt: tr("Buscar chat"), text: $query)
                 if !message.isEmpty { Text(message).font(.inter(13)).foregroundStyle(Theme.dim) }
                 ForEach(chats) { chat in
-                    Button { send(to: chat) } label: {
+                    Button { pick(chat) } label: {
                         HStack {
                             Text(chat.title).font(.inter(16, .semibold)).lineLimit(1)
                             Spacer()
@@ -157,20 +215,27 @@ private struct ChatPicker: View {
             message = Telegram.describe(error)
         }
     }
+}
 
-    private func send(to chat: TelegramChat) {
-        sending = chat.id
-        message = ""
-        Task {
-            do {
-                let sent = try await telegram.send(text, to: chat)
-                Toast.shared.show(sent ? trf("Enviado a %@", chat.title) : tr("Se enviará cuando haya conexión"))
-                done()
-            } catch {
-                message = Telegram.describe(error)
+// Picks the chat a Telegram node will send to.
+struct ChooseChatView: View {
+    @Environment(\.dismiss) private var dismiss
+    let pick: (TelegramChat) -> Void
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 14) {
+                Text(tr("Elegir chat")).font(.inter(26, .heavy)).frame(maxWidth: .infinity, alignment: .leading)
+                ChatList { chat in
+                    pick(chat)
+                    dismiss()
+                }
             }
-            sending = nil
+            .padding(20)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Theme.background)
+        .foregroundStyle(.white)
     }
 }
 

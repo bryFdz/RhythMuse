@@ -82,6 +82,7 @@ struct NodesView: View {
                         }
                     }
                     Button("iTunes 30 s") { store.addPreviews(); fit() }
+                    Button(tr("Enviar a Telegram")) { store.addSendFlow(); fit() }
                     Divider()
                     Button { importing = true } label: { Label(tr("Importar configuración"), systemImage: "square.and.arrow.down") }
                     Button {

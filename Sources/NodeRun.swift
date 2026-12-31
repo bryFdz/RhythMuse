@@ -11,9 +11,13 @@ struct FlowRunView: View {
     @State private var busy = false
     @State private var message = ""
     @State private var saved: Set<UUID> = []
+    @State private var artist = ""
+    @State private var title = ""
+    @State private var sending: SongRef? = nil
 
     private func node(_ id: UUID?) -> FlowNode? { nodes.first { $0.id == id } }
     private var filesNode: FlowNode? { node(start.next).flatMap { $0.kind == .files ? $0 : nil } }
+    private var matchNode: FlowNode? { node(start.next).flatMap { $0.kind == .youtube ? $0 : nil } }
     private var downloadNode: FlowNode? {
         let after = node(filesNode?.next ?? start.next)
         return after?.kind == .download ? after : nil
@@ -22,7 +26,19 @@ struct FlowRunView: View {
     var body: some View {
         NavigationStack {
             List {
-                if start.kind == .link {
+                if start.kind == .song {
+                    if matchNode == nil {
+                        Text(tr("Sin conectar a YouTube Music"))
+                    } else {
+                        TextField(tr("Artista"), text: $artist)
+                        TextField(tr("Título"), text: $title)
+                        Button(tr("Enviar a…")) {
+                            sending = SongRef(title: title.trimmingCharacters(in: .whitespaces),
+                                              artist: artist.trimmingCharacters(in: .whitespaces))
+                        }
+                        .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                } else if start.kind == .link {
                     Text(start.url).font(.footnote).textSelection(.enabled)
                     if let target = downloadNode {
                         Button(tr("Descargar")) {
@@ -49,6 +65,7 @@ struct FlowRunView: View {
             .navigationTitle(start.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button(tr("Cerrar")) { dismiss() } }
+            .sheet(item: $sending) { SendView(song: $0, matcher: matchNode?.id) }
         }
     }
 
@@ -67,6 +84,11 @@ struct FlowRunView: View {
                         if found.isEmpty { message = tr("Sin resultados") }
                     }
                 } label: { Image(systemName: "chevron.right") }
+                .buttonStyle(.borderless)
+            } else if matchNode != nil {
+                Button { sending = SongRef(title: item.title, artist: item.artist) } label: {
+                    Image(systemName: "paperplane")
+                }
                 .buttonStyle(.borderless)
             } else if let target = downloadNode, item.audio != nil {
                 Button { work { try await keep(item, in: target) } } label: {

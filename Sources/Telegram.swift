@@ -25,7 +25,12 @@ final class Telegram: ObservableObject {
 
     // Creates the connection the first time it is needed.
     func start() {
-        guard client == nil, Keys.hasTelegram else { return }
+        guard Keys.hasTelegram else { return }
+        if client != nil {
+            // A previous attempt was rejected (bad keys): try again with the current ones.
+            if step == .idle { step = .connecting; configure() }
+            return
+        }
         step = .connecting
         error = ""
         let manager = self.manager ?? TDLibClientManager()
@@ -64,7 +69,7 @@ final class Telegram: ObservableObject {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("telegram")
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        run {
+        run(failed: .idle) {
             _ = try await client.setTdlibParameters(
                 apiHash: Keys.apiHash, apiId: Keys.apiID, applicationVersion: "2.3",
                 databaseDirectory: base.appendingPathComponent("db").path, databaseEncryptionKey: Data(),
@@ -101,11 +106,16 @@ final class Telegram: ObservableObject {
         run { _ = try await client.logOut() }
     }
 
-    private func run(_ work: @escaping () async throws -> Void) {
+    private func run(failed: Step? = nil, _ work: @escaping () async throws -> Void) {
         busy = true
         error = ""
         Task {
-            do { try await work() } catch { self.error = Telegram.describe(error) }
+            do {
+                try await work()
+            } catch {
+                self.error = Telegram.describe(error)
+                if let failed { self.step = failed }
+            }
             busy = false
         }
     }
@@ -138,6 +148,14 @@ final class Telegram: ObservableObject {
     // True once Telegram confirms it; false if it is still waiting for the connection.
     func send(_ text: String, to chat: TelegramChat) async throws -> Bool {
         guard let client else { return false }
+        // A chat saved in a node may not be loaded yet in this session.
+        if (try? await client.getChat(chatId: chat.id)) == nil {
+            if try await client.getMe().id == chat.id {
+                _ = try await client.createPrivateChat(force: false, userId: chat.id)
+            } else {
+                _ = try? await client.loadChats(chatList: .chatListMain, limit: 100)
+            }
+        }
         let content = InputMessageContent.inputMessageText(InputMessageText(
             clearDraft: false, linkPreviewOptions: nil, text: FormattedText(entities: [], text: text)))
         let message = try await client.sendMessage(chatId: chat.id, inputMessageContent: content,
