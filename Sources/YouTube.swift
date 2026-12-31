@@ -5,7 +5,8 @@ struct YouTubeMatch: Identifiable, Equatable {
     let title: String
     let channel: String
 
-    var link: String { "https://music.youtube.com/watch?v=\(id)" }
+    // Plain youtube.com: iOS sends music.youtube.com to the YouTube Music App Store page when the app is missing.
+    var link: String { "https://www.youtube.com/watch?v=\(id)" }
     var thumbnail: URL? { URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg") }
     // "Artist - Topic" channels hold the official audio that YouTube Music plays.
     var official: Bool { channel.hasSuffix(" - Topic") }

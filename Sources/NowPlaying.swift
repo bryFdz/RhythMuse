@@ -286,19 +286,15 @@ struct NowPlayingView: View {
 
     private var transport: some View {
         HStack {
-            if small {
-                shuffleButton
-                Spacer()
-            }
+            shuffleButton
+            Spacer()
             skipButton(backwards: true)
             Spacer()
             playButton
             Spacer()
             skipButton(backwards: false)
-            if small {
-                Spacer()
-                repeatButton
-            }
+            Spacer()
+            repeatButton
         }
         .padding(.horizontal, small ? CGFloat(0) : CGFloat(14))
     }
