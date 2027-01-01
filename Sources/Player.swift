@@ -54,12 +54,18 @@ final class Player: ObservableObject {
     private var timer: Timer? = nil
     private var counted = false
     private var interrupted = false
+    private var lastSessionSave = Date.distantPast
 
     init(library: Library) {
         self.library = library
         if let saved = UserDefaults.standard.array(forKey: "gains") as? [Double], saved.count == 10 {
-            gains = saved.map { Float($0) }
+            gains = saved.map { min(max(Float($0), -12), 12) }
         }
+        rate = min(max(rate, 0.5), 1.5)
+        pitch = min(max(pitch, -6), 6)
+        bass = min(max(bass, 0), 12)
+        space = min(max(space, 0), 60)
+        crossfade = min(max(crossfade, 0), 12)
         engine.attach(deckMixer)
         engine.attach(timePitch)
         engine.attach(eq)
@@ -121,8 +127,15 @@ final class Player: ObservableObject {
             if !list.isEmpty { play(list) }
             return
         }
-        queue.insert(contentsOf: ids, at: min(position, queue.count))
-        originalQueue.append(contentsOf: ids)
+        let insertion = min(position, queue.count)
+        queue.insert(contentsOf: ids, at: insertion)
+        // The unshuffled order follows the same intent: "next" goes after the current song,
+        // "add to queue" goes to the end.
+        if next, let currentID = current?.id, let spot = originalQueue.firstIndex(of: currentID) {
+            originalQueue.insert(contentsOf: ids, at: spot + 1)
+        } else {
+            originalQueue.append(contentsOf: ids)
+        }
         if !next {
             Toast.shared.show(ids.count == 1 ? tr("Añadida a la cola") : trf("%d añadidas a la cola", ids.count))
         } else {
@@ -148,9 +161,18 @@ final class Player: ObservableObject {
         if index + 1 < queue.count {
             index += 1
             load(autoplay: true)
+        } else if automatic && repeatMode == .off {
+            // Al terminar la última pista, conserva la selección y se detiene.
+            finishFade()
+            stopDecks()
+            engine.pause()
+            isPlaying = false
+            clock.time = duration
+            updateNowPlaying()
+            saveSession()
         } else {
             index = 0
-            load(autoplay: !automatic || repeatMode == .all)
+            load(autoplay: true)
         }
     }
 
@@ -196,6 +218,7 @@ final class Player: ObservableObject {
         defaults.set(originalQueue, forKey: "originalQueue")
         defaults.set(index, forKey: "index")
         defaults.set(clock.time, forKey: "time")
+        lastSessionSave = Date()
     }
 
     func restoreSession() {
@@ -205,8 +228,11 @@ final class Player: ObservableObject {
         let savedIndex = defaults.integer(forKey: "index")
         guard saved.indices.contains(savedIndex) else { return }
         let playing = saved[savedIndex]
+        let position = saved[..<savedIndex].reduce(into: 0) { count, id in
+            if library.track(id) != nil { count += 1 }
+        }
         let existing = saved.filter { library.track($0) != nil }
-        guard let position = existing.firstIndex(of: playing) else { return }
+        guard existing.indices.contains(position), existing[position] == playing else { return }
         queue = existing
         originalQueue = (defaults.stringArray(forKey: "originalQueue") ?? existing).filter { library.track($0) != nil }
         index = position
@@ -398,6 +424,8 @@ final class Player: ObservableObject {
             library.registerPlay(id)
             saveSession()
         }
+        // Guarda la posición periódicamente para reducir la pérdida si iOS cierra la app.
+        if Date().timeIntervalSince(lastSessionSave) >= 5 { saveSession() }
         if fadeStart == nil { startFadeIfNeeded() } else { stepFade() }
     }
 
@@ -418,6 +446,9 @@ final class Player: ObservableObject {
         guard let opened = openFile(queue[nextIndex]) else { return }
         let track = opened.0
         let file = opened.1
+        let incomingDuration = Double(file.length) / file.processingFormat.sampleRate
+        // Evita iniciar un fundido que no pueda completarse antes de acabar la pista entrante.
+        guard incomingDuration > crossfade else { return }
         let incoming = 1 - active
         prepare(incoming, file: file)
         guard schedule(incoming, from: 0) else { return }
@@ -476,45 +507,47 @@ final class Player: ObservableObject {
     }
 
     func setGain(_ value: Float, band: Int) {
-        gains[band] = value
+        guard gains.indices.contains(band) else { return }
+        gains[band] = min(max(value, -12), 12)
         UserDefaults.standard.set(gains.map { Double($0) }, forKey: "gains")
         applyEffects()
     }
 
     func setEqualizer(_ values: [Float]) {
-        gains = values
+        guard values.count == Player.frequencies.count else { return }
+        gains = values.map { min(max($0, -12), 12) }
         UserDefaults.standard.set(gains.map { Double($0) }, forKey: "gains")
         applyEffects()
     }
 
     func setRate(_ value: Double) {
-        rate = value
-        UserDefaults.standard.set(value, forKey: "rate")
+        rate = min(max(value, 0.5), 1.5)
+        UserDefaults.standard.set(rate, forKey: "rate")
         applyEffects()
         updateNowPlaying()
     }
 
     func setPitch(_ value: Double) {
-        pitch = value
-        UserDefaults.standard.set(value, forKey: "pitch")
+        pitch = min(max(value, -6), 6)
+        UserDefaults.standard.set(pitch, forKey: "pitch")
         applyEffects()
     }
 
     func setBass(_ value: Double) {
-        bass = value
-        UserDefaults.standard.set(value, forKey: "bass")
+        bass = min(max(value, 0), 12)
+        UserDefaults.standard.set(bass, forKey: "bass")
         applyEffects()
     }
 
     func setSpace(_ value: Double) {
-        space = value
-        UserDefaults.standard.set(value, forKey: "space")
+        space = min(max(value, 0), 60)
+        UserDefaults.standard.set(space, forKey: "space")
         applyEffects()
     }
 
     func setCrossfade(_ value: Double) {
-        crossfade = value
-        UserDefaults.standard.set(value, forKey: "crossfade")
+        crossfade = min(max(value, 0), 12)
+        UserDefaults.standard.set(crossfade, forKey: "crossfade")
     }
 
     func setSleepTimer(minutes: Int) {
