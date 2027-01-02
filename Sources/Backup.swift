@@ -2,14 +2,6 @@ import RhythMuseCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct Backup: Codable {
-    static let currentVersion = 1
-    var version = Backup.currentVersion
-    var data: UserData
-    var covers: [String: Data] = [:]
-    var lyrics: [String: String] = [:]
-}
-
 struct BackupFile: FileDocument {
     static var readableContentTypes: [UTType] { [.json] }
     var bytes: Data

@@ -24,12 +24,16 @@ targets:
         product: RhythMusePersistence
       - package: RhythMuseKit
         product: RhythMuseModules
+      - package: RhythMuseKit
+        product: RhythMuseImport
+      - package: RhythMuseKit
+        product: RhythMuseLibrary
     info:
       path: Info.plist
       properties:
         CFBundleDisplayName: RhythMuse Test
         CFBundleShortVersionString: "2.3"
-        CFBundleVersion: "15"
+        CFBundleVersion: "16"
         UILaunchScreen: {}
         UIUserInterfaceStyle: Dark
         UIAppFonts: [inter_regular.ttf, inter_medium.ttf, inter_semibold.ttf, inter_bold.ttf, inter_extrabold.ttf]
