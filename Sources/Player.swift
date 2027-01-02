@@ -1,82 +1,51 @@
 import AVFoundation
 import Combine
-import MediaPlayer
 import RhythMuseCore
+import RhythMusePlayback
 import UIKit
 
 final class PlaybackClock: ObservableObject {
     @Published var time: Double = 0
 }
 
-// Dos reproductores para poder fundir una canción con la siguiente.
-private struct Deck {
-    let node = AVAudioPlayerNode()
-    var file: AVAudioFile? = nil
-    var offset: Double = 0
-    var token = 0          // invalida avisos de fin antiguos
-}
-
+// The queue, the saved session and what the screens see. The sound itself is in RhythMusePlayback.
 @MainActor
 final class Player: ObservableObject {
-    static let frequencies: [Float] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+    static var frequencies: [Float] { AudioSettings.frequencies }
 
     @Published private(set) var current: Track? = nil
     @Published private(set) var isPlaying = false
     @Published private(set) var duration: Double = 0
     @Published private(set) var line = PlaybackQueue(shuffled: UserDefaults.standard.bool(forKey: "shuffle"))
     @Published private(set) var repeatMode = RepeatMode(rawValue: UserDefaults.standard.integer(forKey: "repeat")) ?? .off
-    @Published private(set) var gains: [Float] = Array(repeating: 0, count: 10)
-    @Published private(set) var crossfade = UserDefaults.standard.double(forKey: "crossfade")
-    @Published private(set) var rate = UserDefaults.standard.object(forKey: "rate") as? Double ?? 1
-    @Published private(set) var pitch = UserDefaults.standard.double(forKey: "pitch")
-    @Published private(set) var bass = UserDefaults.standard.double(forKey: "bass")
-    @Published private(set) var space = UserDefaults.standard.double(forKey: "space")
+    @Published private(set) var settings = AudioSettings(saved: .standard)
     @Published private(set) var sleepUntil: Date? = nil
     @Published private(set) var sleepAtTrackEnd = false
     @Published private(set) var outputName = tr("Altavoz")
 
     let clock = PlaybackClock()
 
+    var gains: [Float] { settings.gains }
+    var crossfade: Double { settings.crossfade }
+    var rate: Double { settings.rate }
+    var pitch: Double { settings.pitch }
+    var bass: Double { settings.bass }
+    var space: Double { settings.space }
+
     private let library: Library
-    private let engine = AVAudioEngine()
-    private var decks = [Deck(), Deck()]
-    private var active = 0
-    private let deckMixer = AVAudioMixerNode()
-    private let timePitch = AVAudioUnitTimePitch()
-    private let eq = AVAudioUnitEQ(numberOfBands: 11)
-    private let reverb = AVAudioUnitReverb()
-    private var fadeStart: Date? = nil
-    private var fadeLength: Double = 0
+    private let audio = AudioEngine()
+    private let system = SystemAudio()
     private var timer: Timer? = nil
     private var counted = false
-    private var interrupted = false
+    private var interruption = Interruption()
     private var lastSessionSave = Date.distantPast
 
     init(library: Library) {
         self.library = library
-        if let saved = UserDefaults.standard.array(forKey: "gains") as? [Double], saved.count == 10 {
-            gains = saved.map { min(max(Float($0), -12), 12) }
-        }
-        rate = min(max(rate, 0.5), 1.5)
-        pitch = min(max(pitch, -6), 6)
-        bass = min(max(bass, 0), 12)
-        space = min(max(space, 0), 60)
-        crossfade = min(max(crossfade, 0), 12)
-        engine.attach(deckMixer)
-        engine.attach(timePitch)
-        engine.attach(eq)
-        engine.attach(reverb)
-        for deck in decks { engine.attach(deck.node) }
-        let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)
-        engine.connect(deckMixer, to: timePitch, format: format)
-        engine.connect(timePitch, to: eq, format: format)
-        engine.connect(eq, to: reverb, format: format)
-        engine.connect(reverb, to: engine.mainMixerNode, format: format)
-        reverb.loadFactoryPreset(.mediumHall)
-        applyEffects()
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        setupRemoteCommands()
-        setupNotifications()
+        audio.apply(settings)
+        audio.onFinished = { [weak self] in self?.songFinished() }
+        audio.onConfigurationChange = { [weak self] in self?.recover() }
+        system.start { [weak self] event in self?.handle(event) }
         refreshOutput()
         let ticker = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -136,9 +105,8 @@ final class Player: ObservableObject {
             load(autoplay: true)
         case .finished:
             // Al terminar la última pista, conserva la selección y se detiene.
-            finishFade()
-            stopDecks()
-            engine.pause()
+            audio.stopDecks()
+            audio.pause()
             isPlaying = false
             clock.time = duration
             updateNowPlaying()
@@ -188,7 +156,7 @@ final class Player: ObservableObject {
     // MARK: Reproducción
 
     private func load(autoplay: Bool, startAt: Double = 0) {
-        stopDecks()
+        audio.stopDecks()
         isPlaying = false
         var attempts = line.items.count
         var found: (Track, AVAudioFile)? = nil
@@ -206,7 +174,7 @@ final class Player: ObservableObject {
         }
         let track = opened.0
         let file = opened.1
-        prepare(active, file: file)
+        audio.load(file)
         show(track, file: file)
         clock.time = min(max(startAt, 0), max(duration - 0.2, 0))
         if autoplay { resume() } else { updateNowPlaying() }
@@ -224,45 +192,17 @@ final class Player: ObservableObject {
         current = nil
         duration = 0
         clock.time = 0
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        system.clear()
     }
 
     private func show(_ track: Track, file: AVAudioFile) {
         current = track
-        duration = Double(file.length) / file.processingFormat.sampleRate
+        duration = file.seconds
         counted = false
     }
 
-    private func prepare(_ slot: Int, file: AVAudioFile) {
-        let node = decks[slot].node
-        node.stop()
-        engine.disconnectNodeOutput(node)
-        engine.connect(node, to: deckMixer, fromBus: 0, toBus: slot, format: file.processingFormat)
-        decks[slot].file = file
-        decks[slot].offset = 0
-        node.volume = 1
-    }
-
-    private func schedule(_ slot: Int, from seconds: Double) -> Bool {
-        guard let file = decks[slot].file else { return false }
-        let sampleRate = file.processingFormat.sampleRate
-        var frame = AVAudioFramePosition(max(seconds, 0) * sampleRate)
-        if frame >= file.length { frame = 0 }
-        decks[slot].token += 1
-        let token = decks[slot].token
-        let node = decks[slot].node
-        node.stop()
-        decks[slot].offset = Double(frame) / sampleRate
-        node.scheduleSegment(file, startingFrame: frame,
-                             frameCount: AVAudioFrameCount(file.length - frame), at: nil,
-                             completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            Task { @MainActor in self?.deckFinished(slot, token: token) }
-        }
-        return true
-    }
-
-    private func deckFinished(_ slot: Int, token: Int) {
-        guard decks[slot].token == token, slot == active, isPlaying, engine.isRunning else { return }
+    private func songFinished() {
+        guard isPlaying, audio.isRunning else { return }
         if sleepAtTrackEnd {
             sleepAtTrackEnd = false
             line.jump(to: line.index + 1)
@@ -275,18 +215,16 @@ final class Player: ObservableObject {
     func toggle() { isPlaying ? pause() : resume() }
 
     func resume() {
-        guard decks[active].file != nil else { return }
+        guard audio.hasFile else { return }
         do {
-            try AVAudioSession.sharedInstance().setActive(true)
-            if !engine.isRunning { try engine.start() }
+            try system.activate()
+            try audio.start()
         } catch {
             isPlaying = false
             return
         }
         if clock.time >= duration - 0.05 { clock.time = 0 }
-        guard schedule(active, from: clock.time) else { return }
-        decks[active].node.volume = 1
-        decks[active].node.play()
+        guard audio.play(from: clock.time) else { return }
         isPlaying = true
         updateNowPlaying()
     }
@@ -294,20 +232,18 @@ final class Player: ObservableObject {
     func pause() {
         guard isPlaying else { return }
         updateTime()
-        finishFade()
-        decks[active].token += 1
-        decks[active].node.stop()
-        engine.pause()
+        audio.finishFade()
+        audio.cancel()
+        audio.pause()
         isPlaying = false
         updateNowPlaying()
         saveSession()
     }
 
     func seek(_ target: Double) {
-        finishFade()
+        audio.finishFade()
         let wasPlaying = isPlaying
-        decks[active].token += 1
-        decks[active].node.stop()
+        audio.cancel()
         isPlaying = false
         clock.time = min(max(target, 0), max(duration - 0.2, 0))
         if wasPlaying { resume() } else { updateNowPlaying() }
@@ -323,34 +259,22 @@ final class Player: ObservableObject {
     func removeFromLibrary(_ list: [Track]) {
         let ids = Set(list.map(\.id))
         if let id = current?.id, ids.contains(id) {
-            stopDecks()
-            engine.stop()
+            audio.stopDecks()
+            audio.stop()
             isPlaying = false
             line.clear()
             clear()
         } else {
-            finishFade()
+            audio.finishFade()
             line.remove(ids)
         }
         library.delete(list)
         saveSession()
     }
 
-    private func stopDecks() {
-        fadeStart = nil
-        for i in decks.indices {
-            decks[i].token += 1
-            decks[i].node.stop()
-            decks[i].node.volume = 1
-        }
-    }
-
     private func updateTime() {
-        let deck = decks[active]
-        guard isPlaying, let nodeTime = deck.node.lastRenderTime,
-              let playerTime = deck.node.playerTime(forNodeTime: nodeTime) else { return }
-        let elapsed = max(Double(playerTime.sampleTime) / playerTime.sampleRate, 0)
-        clock.time = min(deck.offset + elapsed, duration)
+        guard isPlaying, let position = audio.position else { return }
+        clock.time = min(position, duration)
     }
 
     private func tick() {
@@ -358,7 +282,7 @@ final class Player: ObservableObject {
             sleepUntil = nil
             pause()
         }
-        guard isPlaying, engine.isRunning else { return }
+        guard isPlaying, audio.isRunning else { return }
         updateTime()
         if !counted, clock.time >= min(20, duration * 0.5), let id = current?.id {
             counted = true
@@ -367,121 +291,61 @@ final class Player: ObservableObject {
         }
         // Guarda la posición periódicamente para reducir la pérdida si iOS cierra la app.
         if Date().timeIntervalSince(lastSessionSave) >= 5 { saveSession() }
-        if fadeStart == nil { startFadeIfNeeded() } else { stepFade() }
+        if audio.isFading { audio.stepFade() } else { startFadeIfNeeded() }
     }
-
-    // MARK: Fundido entre canciones
 
     private func startFadeIfNeeded() {
         let remaining = duration - clock.time
-        guard crossfade > 0, !sleepAtTrackEnd,
-              duration > crossfade * 2, remaining <= crossfade, remaining > 0.3,
-              let nextIndex = line.followingIndex(repeatMode: repeatMode) else { return }
-        guard let opened = openFile(queue[nextIndex]) else { return }
+        guard !sleepAtTrackEnd,
+              Crossfade.shouldStart(crossfade: crossfade, duration: duration, time: clock.time),
+              let nextIndex = line.followingIndex(repeatMode: repeatMode),
+              let opened = openFile(queue[nextIndex]) else { return }
         let track = opened.0
         let file = opened.1
-        let incomingDuration = Double(file.length) / file.processingFormat.sampleRate
         // Evita iniciar un fundido que no pueda completarse antes de acabar la pista entrante.
-        guard incomingDuration > crossfade else { return }
-        let incoming = 1 - active
-        prepare(incoming, file: file)
-        guard schedule(incoming, from: 0) else { return }
-        decks[incoming].node.volume = 0
-        decks[incoming].node.play()
-        fadeStart = Date()
-        fadeLength = remaining / max(rate, 0.5)
-        active = incoming
+        guard file.seconds > crossfade,
+              audio.crossfade(to: file, length: remaining / max(rate, 0.5)) else { return }
         line.jump(to: nextIndex)
         show(track, file: file)
         clock.time = 0
         updateNowPlaying()
     }
 
-    private func stepFade() {
-        guard let fadeStart else { return }
-        let progress = min(Date().timeIntervalSince(fadeStart) / fadeLength, 1)
-        decks[active].node.volume = Float(sin(progress * Double.pi / 2))
-        decks[1 - active].node.volume = Float(cos(progress * Double.pi / 2))
-        if progress >= 1 { finishFade() }
-    }
-
-    private func finishFade() {
-        guard fadeStart != nil else { return }
-        fadeStart = nil
-        let old = 1 - active
-        decks[old].token += 1
-        decks[old].node.stop()
-        decks[active].node.volume = 1
-    }
-
     // MARK: Audio Lab
 
-    private func applyEffects() {
-        for (i, band) in eq.bands.enumerated() {
-            if i < Player.frequencies.count {
-                band.filterType = .parametric
-                band.frequency = Player.frequencies[i]
-                band.bandwidth = 1
-                band.gain = gains[i]
-            } else {
-                band.filterType = .lowShelf
-                band.frequency = 110
-                band.gain = Float(bass)
-            }
-            band.bypass = false
-        }
-        // Baja el volumen general para que las subidas no saturen.
-        let boost = max(gains.max() ?? 0, Float(bass), 0)
-        eq.globalGain = -boost / 2
-        timePitch.rate = Float(rate)
-        timePitch.pitch = Float(pitch * 100)
-        timePitch.bypass = rate == 1 && pitch == 0
-        reverb.wetDryMix = Float(space)
-        reverb.bypass = space == 0
-    }
-
     func setGain(_ value: Float, band: Int) {
-        guard gains.indices.contains(band) else { return }
-        gains[band] = min(max(value, -12), 12)
-        UserDefaults.standard.set(gains.map { Double($0) }, forKey: "gains")
-        applyEffects()
+        settings.setGain(value, band: band, saving: .standard)
+        audio.apply(settings)
     }
 
     func setEqualizer(_ values: [Float]) {
-        guard values.count == Player.frequencies.count else { return }
-        gains = values.map { min(max($0, -12), 12) }
-        UserDefaults.standard.set(gains.map { Double($0) }, forKey: "gains")
-        applyEffects()
+        settings.setEqualizer(values, saving: .standard)
+        audio.apply(settings)
     }
 
     func setRate(_ value: Double) {
-        rate = min(max(value, 0.5), 1.5)
-        UserDefaults.standard.set(rate, forKey: "rate")
-        applyEffects()
+        settings.setRate(value, saving: .standard)
+        audio.apply(settings)
         updateNowPlaying()
     }
 
     func setPitch(_ value: Double) {
-        pitch = min(max(value, -6), 6)
-        UserDefaults.standard.set(pitch, forKey: "pitch")
-        applyEffects()
+        settings.setPitch(value, saving: .standard)
+        audio.apply(settings)
     }
 
     func setBass(_ value: Double) {
-        bass = min(max(value, 0), 12)
-        UserDefaults.standard.set(bass, forKey: "bass")
-        applyEffects()
+        settings.setBass(value, saving: .standard)
+        audio.apply(settings)
     }
 
     func setSpace(_ value: Double) {
-        space = min(max(value, 0), 60)
-        UserDefaults.standard.set(space, forKey: "space")
-        applyEffects()
+        settings.setSpace(value, saving: .standard)
+        audio.apply(settings)
     }
 
     func setCrossfade(_ value: Double) {
-        crossfade = min(max(value, 0), 12)
-        UserDefaults.standard.set(crossfade, forKey: "crossfade")
+        settings.setCrossfade(value, saving: .standard)
     }
 
     func setSleepTimer(minutes: Int) {
@@ -492,95 +356,45 @@ final class Player: ObservableObject {
     func sleepAfterTrack() {
         sleepUntil = nil
         sleepAtTrackEnd = true
-        finishFade()
+        audio.finishFade()
     }
 
     // MARK: Sistema
 
+    private func handle(_ event: SystemEvent) {
+        switch event {
+        case .play: resume()
+        case .pause: pause()
+        case .toggle: toggle()
+        case .next: next()
+        case .previous: previous()
+        case .seek(let target): seek(target)
+        case .interruptionBegan:
+            if interruption.began(wasPlaying: isPlaying) { pause() }
+        case .interruptionEnded(let shouldResume):
+            if interruption.ended(shouldResume: shouldResume) { resume() }
+        case .routeChanged(let lostDevice):
+            refreshOutput()
+            if lostDevice { pause() }     // se desconectaron los audífonos
+        }
+    }
+
+    // iOS rebuilt the audio setup while a song was playing.
+    private func recover() {
+        guard isPlaying, !audio.isRunning else { return }
+        audio.finishFade()
+        isPlaying = false
+        resume()
+    }
+
     private func refreshOutput() {
-        let port = AVAudioSession.sharedInstance().currentRoute.outputs.first
-        if port == nil || port?.portType == .builtInSpeaker || port?.portType == .builtInReceiver {
-            outputName = tr("Altavoz")
-        } else {
-            outputName = port?.portName ?? tr("Altavoz")
-        }
-    }
-
-    private func setupNotifications() {
-        let center = NotificationCenter.default
-        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
-                .flatMap { AVAudioSession.InterruptionType(rawValue: $0) }
-            let options = AVAudioSession.InterruptionOptions(
-                rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
-            Task { @MainActor in
-                guard let self else { return }
-                if type == .began && self.isPlaying {
-                    self.pause()
-                    self.interrupted = true
-                } else if type == .ended && self.interrupted {
-                    self.interrupted = false
-                    if options.contains(.shouldResume) { self.resume() }
-                }
-            }
-        }
-        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
-            let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0
-            let lost = AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable
-            Task { @MainActor in
-                self?.refreshOutput()
-                if lost { self?.pause() }     // se desconectaron los audífonos
-            }
-        }
-        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.isPlaying, !self.engine.isRunning else { return }
-                self.finishFade()
-                self.isPlaying = false
-                self.resume()
-            }
-        }
-    }
-
-    private func setupRemoteCommands() {
-        let c = MPRemoteCommandCenter.shared()
-        func on(_ command: MPRemoteCommand, _ action: @escaping @MainActor (Player) -> Void) {
-            command.addTarget { [weak self] _ in
-                Task { @MainActor in if let self { action(self) } }
-                return .success
-            }
-        }
-        on(c.playCommand) { $0.resume() }
-        on(c.pauseCommand) { $0.pause() }
-        on(c.togglePlayPauseCommand) { $0.toggle() }
-        on(c.nextTrackCommand) { $0.next() }
-        on(c.previousTrackCommand) { $0.previous() }
-        c.changePlaybackPositionCommand.addTarget { [weak self] event in
-            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
-            let target = event.positionTime
-            Task { @MainActor in self?.seek(target) }
-            return .success
-        }
+        outputName = system.outputName ?? tr("Altavoz")
     }
 
     private func updateNowPlaying() {
         guard let current else { return }
-        var info: [String: Any] = [
-            MPMediaItemPropertyTitle: current.title,
-            MPMediaItemPropertyArtist: current.artist,
-            MPMediaItemPropertyAlbumTitle: current.album,
-            MPMediaItemPropertyPlaybackDuration: duration,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: clock.time,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? rate : 0.0
-        ]
-        if let image = library.artwork(for: current.id) {
-            info[MPMediaItemPropertyArtwork] = makeArtwork(image)
-        }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        system.show(NowPlayingItem(title: current.title, artist: current.artist, album: current.album,
+                                   duration: duration, elapsed: clock.time, rate: isPlaying ? rate : 0.0,
+                                   artwork: library.artwork(for: current.id)))
     }
-}
-
-// Fuera del actor principal: el sistema llama a este bloque desde otro hilo.
-private func makeArtwork(_ image: UIImage) -> MPMediaItemArtwork {
-    MPMediaItemArtwork(boundsSize: image.size) { _ in image }
 }
