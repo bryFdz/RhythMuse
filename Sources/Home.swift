@@ -1,3 +1,4 @@
+import RhythMuseCore
 import SwiftUI
 
 struct HomeView: View {

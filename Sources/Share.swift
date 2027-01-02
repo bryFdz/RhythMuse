@@ -1,3 +1,4 @@
+import RhythMuseCore
 import SwiftUI
 
 struct SongRef: Identifiable, Equatable {
@@ -49,7 +50,12 @@ struct SendView: View {
         .foregroundStyle(.white)
         .overlay(alignment: .top) { ToastView() }
         .task {
-            route = FlowStore().route(from: matcher)
+            let store = FlowStore()
+            if store.problem {
+                message = tr("No se pudieron leer tus nodos") + ". " + tr("Ábrelos en Ajustes para resolverlo.")
+                return
+            }
+            route = store.route(from: matcher)
             await search()
         }
     }
@@ -245,11 +251,12 @@ struct ShareSetup: View {
     @ObservedObject private var telegram = Telegram.shared
     var showKeys = true
 
-    @AppStorage("youtubeKey") private var youtubeKey = ""
-    @AppStorage("telegramApiId") private var apiID = ""
-    @AppStorage("telegramApiHash") private var apiHash = ""
-    @AppStorage("spotifyClientId") private var spotifyID = ""
-    @AppStorage("spotifyClientSecret") private var spotifySecret = ""
+    @State private var youtubeKey = Keys.read("youtubeKey")
+    @State private var apiID = Keys.read("telegramApiId")
+    @State private var apiHash = Keys.read("telegramApiHash")
+    @State private var spotifyID = Keys.read("spotifyClientId")
+    @State private var spotifySecret = Keys.read("spotifyClientSecret")
+    @State private var unprotected = false
     @State private var answer = ""
 
     var body: some View {
@@ -266,6 +273,10 @@ struct ShareSetup: View {
                         Text(tr("Spotify solo permite su API a cuentas Premium. Es opcional."))
                             .font(.inter(12)).foregroundStyle(Theme.dim)
                         Text(tr("Se guardan solo en este teléfono.")).font(.inter(12)).foregroundStyle(Theme.dim)
+                        if unprotected {
+                            Text(tr("El llavero no está disponible: las claves quedan sin cifrar."))
+                                .font(.inter(12, .semibold)).foregroundStyle(.red)
+                        }
                     }
                 }
             }
@@ -279,8 +290,17 @@ struct ShareSetup: View {
                 }
             }
         }
+        .onChange(of: youtubeKey) { save($0, "youtubeKey") }
+        .onChange(of: apiID) { save($0, "telegramApiId") }
+        .onChange(of: apiHash) { save($0, "telegramApiHash") }
+        .onChange(of: spotifyID) { save($0, "spotifyClientId") }
+        .onChange(of: spotifySecret) { save($0, "spotifyClientSecret") }
         .onChange(of: telegram.step) { _ in answer = "" }
         .onAppear { telegram.start() }
+    }
+
+    private func save(_ value: String, _ name: String) {
+        unprotected = !Keys.vault.set(value, for: name)
     }
 
     @ViewBuilder private var signIn: some View {

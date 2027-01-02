@@ -4,7 +4,19 @@ on:
   pull_request:
   workflow_dispatch:
 jobs:
+  test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Pruebas del paquete
+        run: |
+          set -o pipefail
+          swift test --package-path Packages/RhythMuseKit 2>&1 | tee test.log
+      - name: Mostrar errores
+        if: failure()
+        run: grep -E "error:|✘" test.log | sort -u >> "$GITHUB_STEP_SUMMARY" || true
   ipa:
+    needs: test
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5

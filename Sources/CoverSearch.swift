@@ -1,11 +1,5 @@
+import RhythMuseCore
 import SwiftUI
-
-struct CoverResult: Identifiable, Hashable {
-    let id: String
-    let title: String
-    let thumbnail: URL?
-    let full: URL?
-}
 
 // Apple's public search (no key) and the open bases MusicBrainz and Cover Art Archive.
 // Each source can fail on its own; an error is shown only when nothing at all was found.

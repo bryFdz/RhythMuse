@@ -1,6 +1,8 @@
 import AVFoundation
 import Combine
 import CryptoKit
+import RhythMuseCore
+import RhythMusePersistence
 import SwiftUI
 import UIKit
 
@@ -62,6 +64,7 @@ final class Library: ObservableObject {
     @Published private(set) var data = UserData()
     @Published private(set) var scanning = false
     @Published private(set) var revision = 0      // cambia cuando cambia una letra o portada
+    @Published private(set) var dataProblem = false   // userdata.json exists but cannot be read
 
     private var byID: [String: Track] = [:]
     private var rawByID: [String: Track] = [:]     // etiquetas tal como vienen en el archivo
@@ -80,13 +83,71 @@ final class Library: ObservableObject {
     private let artDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("art")
 
+    private lazy var userFile = GuardedJSONFile<UserData>(
+        url: support.appendingPathComponent("userdata.json"),
+        isPlausible: Plausible.object(withAnyOf: ["favorites", "playlists"]))
+    private lazy var libraryFile = GuardedJSONFile<[Track]>(url: support.appendingPathComponent("library.json"))
+
     init() {
         try? fm.createDirectory(at: support, withIntermediateDirectories: true)
         try? fm.createDirectory(at: artDir, withIntermediateDirectories: true)
         try? fm.createDirectory(at: customDir, withIntermediateDirectories: true)
-        if let saved: UserData = load("userdata.json") { data = saved }
-        if let saved: [Track] = load("library.json") { setTracks(saved) }
+        loadUserData()
+        loadLibraryCache()
     }
+
+    // MARK: Saved files
+
+    private func loadUserData() {
+        switch userFile.load() {
+        case .missing: dataProblem = false
+        case .value(let saved):
+            data = saved
+            dataProblem = false
+        case .failed: dataProblem = true
+        }
+    }
+
+    // A cache of what is on disk: a damaged one is set aside (a copy is kept) and rebuilt.
+    private func loadLibraryCache() {
+        switch libraryFile.load() {
+        case .missing: break
+        case .value(let saved): setTracks(saved)
+        case .failed(.damaged): try? libraryFile.startFresh()
+        case .failed(.unreadable): break
+        }
+    }
+
+    // True when changes can be saved. Otherwise nothing is changed, and the user is told.
+    private func canEdit() -> Bool {
+        if userFile.canSave { return true }
+        Toast.shared.show(tr("No se guardó: tus datos no se pudieron leer"))
+        return false
+    }
+
+    func retryUserData() {
+        loadUserData()
+        if libraryFile.problem != nil { loadLibraryCache() }
+        publishTracks()
+    }
+
+    func startFreshUserData() {
+        guard (try? userFile.startFresh()) != nil else { return }
+        data = UserData()
+        dataProblem = false
+        saveUserData()
+        publishTracks()
+    }
+
+    func restoreLastGoodUserData() {
+        guard let saved = try? userFile.restoreLastGood() else { return }
+        data = saved
+        dataProblem = false
+        publishTracks()
+    }
+
+    var unreadableUserData: Data? { userFile.rawBytes() }
+    var hasLastGoodUserData: Bool { userFile.hasLastGood }
 
     // MARK: Consultas
 
@@ -226,7 +287,7 @@ final class Library: ObservableObject {
     func rawTrack(_ id: String) -> Track? { rawByID[id] }
 
     func saveEdit(_ id: String, title: String, artist: String, album: String, genre: String) {
-        guard let raw = rawByID[id] else { return }
+        guard canEdit(), let raw = rawByID[id] else { return }
         func changed(_ value: String, from original: String) -> String? {
             let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
             return clean.isEmpty || clean == original ? nil : clean
@@ -582,7 +643,7 @@ final class Library: ObservableObject {
         tracks = list.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
-    private func saveLibrary() { save(Array(rawByID.values), "library.json") }
+    private func saveLibrary() { try? libraryFile.save(Array(rawByID.values)) }
 
     func delete(_ list: [Track]) {
         let ids = Set(list.map(\.id))
@@ -597,6 +658,11 @@ final class Library: ObservableObject {
         }
         forgetImages()
         setTracks(remaining)
+        // The songs are gone either way; the saved data is only touched if it could be read.
+        guard userFile.canSave else {
+            saveLibrary()
+            return
+        }
         var updated = data
         updated.favorites.subtract(ids)
         updated.history.removeAll { ids.contains($0) }
@@ -615,13 +681,14 @@ final class Library: ObservableObject {
     // MARK: Batch actions
 
     func setFavorite(_ ids: [String], _ favorite: Bool) {
+        guard canEdit() else { return }
         if favorite { data.favorites.formUnion(ids) } else { data.favorites.subtract(ids) }
         saveUserData()
         Toast.shared.show(tr(favorite ? "Añadida a favoritos" : "Quitada de favoritos"))
     }
 
     func add(_ ids: [String], to playlistID: UUID) {
-        guard let i = data.playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        guard canEdit(), let i = data.playlists.firstIndex(where: { $0.id == playlistID }) else { return }
         let present = Set(data.playlists[i].trackIDs)
         data.playlists[i].trackIDs += ids.filter { !present.contains($0) }
         saveUserData()
@@ -629,7 +696,7 @@ final class Library: ObservableObject {
     }
 
     func remove(_ ids: Set<String>, from playlistID: UUID) {
-        guard let i = data.playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        guard canEdit(), let i = data.playlists.firstIndex(where: { $0.id == playlistID }) else { return }
         data.playlists[i].trackIDs.removeAll { ids.contains($0) }
         saveUserData()
     }
@@ -639,6 +706,7 @@ final class Library: ObservableObject {
     func isFavorite(_ id: String) -> Bool { data.favorites.contains(id) }
 
     func toggleFavorite(_ id: String) {
+        guard canEdit() else { return }
         let added = data.favorites.remove(id) == nil
         if added { data.favorites.insert(id) }
         saveUserData()
@@ -646,6 +714,7 @@ final class Library: ObservableObject {
     }
 
     func registerPlay(_ id: String) {
+        guard userFile.canSave else { return }
         var updated = data
         updated.history.removeAll { $0 == id }
         updated.history.insert(id, at: 0)
@@ -662,7 +731,7 @@ final class Library: ObservableObject {
 
     func createPlaylist(_ name: String, with trackIDs: [String] = []) {
         let clean = name.trimmingCharacters(in: .whitespaces)
-        guard !clean.isEmpty else { return }
+        guard !clean.isEmpty, canEdit() else { return }
         var list = Playlist(name: clean)
         list.trackIDs = trackIDs
         data.playlists.append(list)
@@ -671,18 +740,19 @@ final class Library: ObservableObject {
 
     func renamePlaylist(_ id: UUID, to name: String) {
         let clean = name.trimmingCharacters(in: .whitespaces)
-        guard !clean.isEmpty, let i = data.playlists.firstIndex(where: { $0.id == id }) else { return }
+        guard !clean.isEmpty, canEdit(), let i = data.playlists.firstIndex(where: { $0.id == id }) else { return }
         data.playlists[i].name = clean
         saveUserData()
     }
 
     func deletePlaylist(_ id: UUID) {
+        guard canEdit() else { return }
         data.playlists.removeAll { $0.id == id }
         saveUserData()
     }
 
     func remove(_ trackID: String, from playlistID: UUID) {
-        guard let i = data.playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        guard canEdit(), let i = data.playlists.firstIndex(where: { $0.id == playlistID }) else { return }
         data.playlists[i].trackIDs.removeAll { $0 == trackID }
         saveUserData()
     }
@@ -716,6 +786,7 @@ final class Library: ObservableObject {
     // MARK: Respaldo
 
     func makeBackup() -> Data? {
+        guard canEdit() else { return nil }       // a backup of unread data would be empty
         var backup = Backup(data: data)
         for track in tracks {
             if let cover = try? Data(contentsOf: customURL(track.id)) { backup.covers[track.id] = cover }
@@ -730,7 +801,8 @@ final class Library: ObservableObject {
 
     // Combina el respaldo con lo que ya hay; no borra favoritos, listas ni letras.
     func restore(_ bytes: Data) -> Bool {
-        guard let backup = try? JSONDecoder().decode(Backup.self, from: bytes),
+        guard userFile.canSave,
+              let backup = try? JSONDecoder().decode(Backup.self, from: bytes),
               backup.version == Backup.currentVersion else { return false }
 
         let byName = Dictionary(grouping: rawByID.keys) { ($0 as NSString).lastPathComponent }
@@ -795,9 +867,7 @@ final class Library: ObservableObject {
                 try bytes.write(to: target, options: .atomic)
                 if !existed { created.append(target) }
             }
-            let metadata = try JSONEncoder().encode(merged)
-            try metadata.write(to: support.appendingPathComponent("userdata.json"),
-                               options: .atomic)
+            try userFile.save(merged)
         } catch {
             for url in created { try? fm.removeItem(at: url) }
             return false
@@ -812,15 +882,5 @@ final class Library: ObservableObject {
 
     // MARK: Persistencia
 
-    private func saveUserData() { save(data, "userdata.json") }
-
-    private func save<T: Encodable>(_ value: T, _ name: String) {
-        guard let bytes = try? JSONEncoder().encode(value) else { return }
-        try? bytes.write(to: support.appendingPathComponent(name), options: .atomic)
-    }
-
-    private func load<T: Decodable>(_ name: String) -> T? {
-        guard let bytes = try? Data(contentsOf: support.appendingPathComponent(name)) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: bytes)
-    }
+    private func saveUserData() { try? userFile.save(data) }
 }

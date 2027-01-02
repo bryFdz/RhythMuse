@@ -26,7 +26,14 @@ struct NodesView: View {
     var body: some View {
         VStack(spacing: 8) {
             header
-            canvas
+            if store.problem {
+                DataProblemCard(title: tr("No se pudieron leer tus nodos"), fileName: "nodes-ilegible",
+                                bytes: store.unreadableBytes, hasLastGood: store.hasLastGood,
+                                retry: store.retry, restore: store.restoreLastGood, startFresh: store.startFresh)
+                Spacer()
+            } else {
+                canvas
+            }
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
@@ -92,6 +99,7 @@ struct NodesView: View {
                 } label: {
                     CircleIcon(name: "plus")
                 }
+                .disabled(store.problem)
             }
             Text(notice.isEmpty ? tr("Arrastra el fondo para moverte y pellizca para ampliar. Une nodos tirando de sus puntos.") : notice)
                 .font(.inter(12, .medium))

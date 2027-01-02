@@ -1,5 +1,6 @@
 import AVKit
 import MediaPlayer
+import RhythMuseCore
 import SwiftUI
 
 enum PlayerStyle: Int, CaseIterable {

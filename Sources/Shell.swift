@@ -29,6 +29,15 @@ struct RootView: View {
                     .zIndex(2)
             }
         }
+        .overlay(alignment: .top) {
+            if library.dataProblem && !ui.showPlayer {
+                DataProblemCard(title: tr("No se pudieron leer tus favoritos y listas"), fileName: "userdata-ilegible",
+                                bytes: library.unreadableUserData, hasLastGood: library.hasLastGoodUserData,
+                                retry: library.retryUserData, restore: library.restoreLastGoodUserData,
+                                startFresh: library.startFreshUserData)
+                    .padding(12)
+            }
+        }
         .overlay(alignment: .top) { ToastView() }
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .animation(.spring(response: 0.4, dampingFraction: 0.9), value: ui.showPlayer)

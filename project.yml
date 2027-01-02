@@ -4,6 +4,8 @@ options:
   deploymentTarget:
     iOS: "16.0"
 packages:
+  RhythMuseKit:
+    path: Packages/RhythMuseKit
   TDLibKit:
     url: https://github.com/Swiftgram/TDLibKit
     exactVersion: 1.5.2-tdlib-1.8.71-96f502d3
@@ -16,12 +18,18 @@ targets:
       - Resources
     dependencies:
       - package: TDLibKit
+      - package: RhythMuseKit
+        product: RhythMuseCore
+      - package: RhythMuseKit
+        product: RhythMusePersistence
+      - package: RhythMuseKit
+        product: RhythMuseModules
     info:
       path: Info.plist
       properties:
         CFBundleDisplayName: RhythMuse Test
         CFBundleShortVersionString: "2.3"
-        CFBundleVersion: "14"
+        CFBundleVersion: "15"
         UILaunchScreen: {}
         UIUserInterfaceStyle: Dark
         UIAppFonts: [inter_regular.ttf, inter_medium.ttf, inter_semibold.ttf, inter_bold.ttf, inter_extrabold.ttf]

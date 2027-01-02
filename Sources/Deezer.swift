@@ -1,4 +1,5 @@
 import Foundation
+import RhythMuseCore
 
 // Deezer's public search needs no key.
 @MainActor

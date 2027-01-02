@@ -1,4 +1,5 @@
 import Foundation
+import RhythMuseCore
 
 // Official YouTube Data API with the user's own key. Each search uses one of the 100 daily ones.
 @MainActor

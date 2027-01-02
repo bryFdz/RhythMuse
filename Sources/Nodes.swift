@@ -1,3 +1,5 @@
+import RhythMuseCore
+import RhythMusePersistence
 import SwiftUI
 
 // Each node is one step against an HTTP JSON API or a direct link.
@@ -157,7 +159,7 @@ struct FlowItem: Identifiable {
 }
 
 enum FlowError: LocalizedError {
-    case badURL, status(Int), noList(String), notAudio, unknownLink
+    case badURL, status(Int), noList(String), notAudio, unknownLink, unreadableNodes
 
     var errorDescription: String? {
         switch self {
@@ -166,6 +168,7 @@ enum FlowError: LocalizedError {
         case .noList(let path): return trf("No se encontró la lista «%@» en la respuesta", path)
         case .notAudio: return tr("El archivo no es un audio compatible")
         case .unknownLink: return tr("El enlace no es un audio ni una API con resultados en JSON")
+        case .unreadableNodes: return tr("No se pudieron leer tus nodos")
         }
     }
 }
@@ -356,11 +359,19 @@ struct SendRoute {
 final class FlowStore: ObservableObject {
     @Published var nodes: [FlowNode] = [] { didSet { save() } }
 
-    private let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("nodes.json")
+    private let file = GuardedJSONFile<[FlowNode]>(
+        url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("nodes.json"))
+    @Published private(set) var problem = false      // nodes.json exists but cannot be read
 
     init() {
         load()
+        // Nothing is added or saved over a canvas that could not be read.
+        guard !problem else { return }
+        prepare()
+    }
+
+    private func prepare() {
         // The send nodes appear on the canvas once; deleting them is respected afterwards.
         let added = UserDefaults.standard.bool(forKey: "sendFlowAdded")
         if !added {
@@ -383,8 +394,18 @@ final class FlowStore: ObservableObject {
     }
 
     private func load() {
-        guard let bytes = try? Data(contentsOf: file),
-              let saved = try? JSONDecoder().decode([FlowNode].self, from: bytes) else { return }
+        let saved: [FlowNode]
+        switch file.load() {
+        case .missing:
+            problem = false
+            return
+        case .failed:
+            problem = true
+            return
+        case .value(let found):
+            problem = false
+            saved = found
+        }
         // The first test build shipped an Internet Archive preset; remove it with its download node.
         let old = saved.filter { $0.url.contains("archive.org/advancedsearch") || $0.url.contains("archive.org/metadata") }
         let removed = Set(old.map(\.id)).union(saved.filter { $0.kind == .download && $0.folder == "Internet Archive" }.map(\.id))
@@ -393,7 +414,29 @@ final class FlowStore: ObservableObject {
         nodes = kept
     }
 
+    func retry() {
+        load()
+        if !problem { prepare() }
+    }
+
+    func startFresh() {
+        guard (try? file.startFresh()) != nil else { return }
+        problem = false
+        nodes = []
+        addSendFlow()
+    }
+
+    func restoreLastGood() {
+        guard let saved = try? file.restoreLastGood() else { return }
+        problem = false
+        nodes = saved
+    }
+
+    var unreadableBytes: Data? { file.rawBytes() }
+    var hasLastGood: Bool { file.hasLastGood }
+
     func addSendFlow() {
+        guard !problem else { return }
         let row = nodes.isEmpty ? 20 : freeRow
         let chat = FlowNode(kind: .telegram, name: "Telegram", x: 240, y: row + 280)
         let matchers = NodeKind.sources.enumerated().map { column, kind -> FlowNode in
@@ -429,8 +472,7 @@ final class FlowStore: ObservableObject {
     }
 
     private func save() {
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(nodes).write(to: file, options: .atomic)
+        try? file.save(nodes)        // refused while the file on disk is unread
     }
 
     // Left edge of the free area under everything already on the canvas.
@@ -467,6 +509,7 @@ final class FlowStore: ObservableObject {
     }
 
     func addPreviews() {
+        guard !problem else { return }
         let row = nodes.isEmpty ? 20 : freeRow
         var save = FlowNode(kind: .download, name: tr("Descarga"), x: 20, y: row + 140)
         save.folder = "Previews"
@@ -483,7 +526,7 @@ final class FlowStore: ObservableObject {
 
     // Adds a setup shared as JSON. Ids are renewed so importing twice does not clash.
     func importSetup(_ bytes: Data) -> Bool {
-        guard let incoming = try? JSONDecoder().decode([FlowNode].self, from: bytes), !incoming.isEmpty else { return false }
+        guard !problem, let incoming = try? JSONDecoder().decode([FlowNode].self, from: bytes), !incoming.isEmpty else { return false }
         var ids: [UUID: UUID] = [:]
         for node in incoming { ids[node.id] = UUID() }
         let row = nodes.isEmpty ? 20 : freeRow
@@ -503,6 +546,8 @@ final class FlowStore: ObservableObject {
         let clean = nodes.map { node -> FlowNode in
             var copy = node
             copy.headers = ""
+            copy.url = Redaction.address(copy.url)
+            copy.audioURL = Redaction.address(copy.audioURL)
             copy.chatId = ""
             copy.chatName = ""
             return copy
@@ -514,6 +559,7 @@ final class FlowStore: ObservableObject {
 
     // Takes any link: an audio file, a shared setup, or a JSON API.
     func addLink(_ address: String) async throws -> String {
+        guard !problem else { throw FlowError.unreadableNodes }
         let clean = address.trimmingCharacters(in: .whitespacesAndNewlines)
         _ = try FlowRunner.request(clean, headers: "")
         let ext = URL(string: clean)?.pathExtension.lowercased() ?? ""

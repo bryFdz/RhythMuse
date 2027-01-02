@@ -1,9 +1,8 @@
 import AVFoundation
 import Combine
 import MediaPlayer
+import RhythMuseCore
 import UIKit
-
-enum RepeatMode: Int { case off, all, one }
 
 final class PlaybackClock: ObservableObject {
     @Published var time: Double = 0
@@ -24,9 +23,7 @@ final class Player: ObservableObject {
     @Published private(set) var current: Track? = nil
     @Published private(set) var isPlaying = false
     @Published private(set) var duration: Double = 0
-    @Published private(set) var queue: [String] = []
-    @Published private(set) var index = 0
-    @Published private(set) var shuffled = UserDefaults.standard.bool(forKey: "shuffle")
+    @Published private(set) var line = PlaybackQueue(shuffled: UserDefaults.standard.bool(forKey: "shuffle"))
     @Published private(set) var repeatMode = RepeatMode(rawValue: UserDefaults.standard.integer(forKey: "repeat")) ?? .off
     @Published private(set) var gains: [Float] = Array(repeating: 0, count: 10)
     @Published private(set) var crossfade = UserDefaults.standard.double(forKey: "crossfade")
@@ -50,7 +47,6 @@ final class Player: ObservableObject {
     private let reverb = AVAudioUnitReverb()
     private var fadeStart: Date? = nil
     private var fadeLength: Double = 0
-    private var originalQueue: [String] = []
     private var timer: Timer? = nil
     private var counted = false
     private var interrupted = false
@@ -91,23 +87,15 @@ final class Player: ObservableObject {
 
     // MARK: Cola
 
-    var upcoming: [String] {
-        index + 1 < queue.count ? Array(queue[(index + 1)...]) : []
-    }
+    var queue: [String] { line.items }
+    var index: Int { line.index }
+    var shuffled: Bool { line.shuffled }
+    var upcoming: [String] { line.upcoming }
 
     func play(_ tracks: [Track], startAt start: Int = 0, shuffle: Bool? = nil) {
         guard tracks.indices.contains(start) else { return }
-        if let shuffle { setShuffleFlag(shuffle) }
-        originalQueue = tracks.map(\.id)
-        if shuffled {
-            var rest = originalQueue
-            let first = rest.remove(at: start)
-            queue = [first] + rest.shuffled()
-            index = 0
-        } else {
-            queue = originalQueue
-            index = start
-        }
+        line.start(tracks.map(\.id), at: start, shuffle: shuffle)
+        if let shuffle { UserDefaults.standard.set(shuffle, forKey: "shuffle") }
         load(autoplay: true)
     }
 
@@ -116,26 +104,18 @@ final class Player: ObservableObject {
         play(tracks, startAt: Int.random(in: 0..<tracks.count), shuffle: true)
     }
 
-    func playNext(_ id: String) { insert([id], at: index + 1, next: true) }
-    func addToQueue(_ id: String) { insert([id], at: queue.count) }
-    func playNext(_ ids: [String]) { insert(ids, at: index + 1, next: true) }
-    func addToQueue(_ ids: [String]) { insert(ids, at: queue.count) }
+    func playNext(_ id: String) { insert([id], next: true) }
+    func addToQueue(_ id: String) { insert([id], next: false) }
+    func playNext(_ ids: [String]) { insert(ids, next: true) }
+    func addToQueue(_ ids: [String]) { insert(ids, next: false) }
 
-    private func insert(_ ids: [String], at position: Int, next: Bool = false) {
-        if queue.isEmpty {
+    private func insert(_ ids: [String], next: Bool) {
+        if line.isEmpty {
             let list = library.tracks(ids)
             if !list.isEmpty { play(list) }
             return
         }
-        let insertion = min(position, queue.count)
-        queue.insert(contentsOf: ids, at: insertion)
-        // The unshuffled order follows the same intent: "next" goes after the current song,
-        // "add to queue" goes to the end.
-        if next, let currentID = current?.id, let spot = originalQueue.firstIndex(of: currentID) {
-            originalQueue.insert(contentsOf: ids, at: spot + 1)
-        } else {
-            originalQueue.append(contentsOf: ids)
-        }
+        line.insert(ids, next: next)
         if !next {
             Toast.shared.show(ids.count == 1 ? tr("Añadida a la cola") : trf("%d añadidas a la cola", ids.count))
         } else {
@@ -143,25 +123,18 @@ final class Player: ObservableObject {
         }
     }
 
-    func setUpcoming(_ ids: [String]) {
-        guard queue.indices.contains(index) else { return }
-        queue = Array(queue[0...index]) + ids
-        originalQueue = queue
-    }
+    func setUpcoming(_ ids: [String]) { line.setUpcoming(ids) }
 
     func jump(to position: Int) {
-        guard queue.indices.contains(position) else { return }
-        index = position
-        load(autoplay: true)
+        if line.jump(to: position) { load(autoplay: true) }
     }
 
     func next(automatic: Bool = false) {
-        guard !queue.isEmpty else { return }
-        if automatic && repeatMode == .one { load(autoplay: true); return }
-        if index + 1 < queue.count {
-            index += 1
+        guard !line.isEmpty else { return }
+        switch line.advance(automatic: automatic, repeatMode: repeatMode) {
+        case .play, .replay:
             load(autoplay: true)
-        } else if automatic && repeatMode == .off {
+        case .finished:
             // Al terminar la última pista, conserva la selección y se detiene.
             finishFade()
             stopDecks()
@@ -170,39 +143,20 @@ final class Player: ObservableObject {
             clock.time = duration
             updateNowPlaying()
             saveSession()
-        } else {
-            index = 0
-            load(autoplay: true)
         }
     }
 
     func previous() {
-        if clock.time > 3 || index == 0 {
-            seek(0)
-        } else {
-            index -= 1
+        if line.stepBack(elapsed: clock.time) {
             load(autoplay: true)
+        } else {
+            seek(0)
         }
-    }
-
-    private func setShuffleFlag(_ value: Bool) {
-        shuffled = value
-        UserDefaults.standard.set(value, forKey: "shuffle")
     }
 
     func toggleShuffle() {
-        setShuffleFlag(!shuffled)
-        guard queue.indices.contains(index) else { return }
-        let playing = queue[index]
-        if shuffled {
-            var rest = queue
-            rest.remove(at: index)
-            queue = [playing] + rest.shuffled()
-            index = 0
-        } else {
-            queue = originalQueue
-            index = queue.firstIndex(of: playing) ?? 0
-        }
+        line.setShuffled(!line.shuffled)
+        UserDefaults.standard.set(line.shuffled, forKey: "shuffle")
     }
 
     func cycleRepeat() {
@@ -214,9 +168,9 @@ final class Player: ObservableObject {
 
     private func saveSession() {
         let defaults = UserDefaults.standard
-        defaults.set(queue, forKey: "queue")
-        defaults.set(originalQueue, forKey: "originalQueue")
-        defaults.set(index, forKey: "index")
+        defaults.set(line.items, forKey: "queue")
+        defaults.set(line.originalItems, forKey: "originalQueue")
+        defaults.set(line.index, forKey: "index")
         defaults.set(clock.time, forKey: "time")
         lastSessionSave = Date()
     }
@@ -224,18 +178,10 @@ final class Player: ObservableObject {
     func restoreSession() {
         guard current == nil else { return }
         let defaults = UserDefaults.standard
-        let saved = defaults.stringArray(forKey: "queue") ?? []
-        let savedIndex = defaults.integer(forKey: "index")
-        guard saved.indices.contains(savedIndex) else { return }
-        let playing = saved[savedIndex]
-        let position = saved[..<savedIndex].reduce(into: 0) { count, id in
-            if library.track(id) != nil { count += 1 }
-        }
-        let existing = saved.filter { library.track($0) != nil }
-        guard existing.indices.contains(position), existing[position] == playing else { return }
-        queue = existing
-        originalQueue = (defaults.stringArray(forKey: "originalQueue") ?? existing).filter { library.track($0) != nil }
-        index = position
+        guard line.restore(items: defaults.stringArray(forKey: "queue") ?? [],
+                           index: defaults.integer(forKey: "index"),
+                           original: defaults.stringArray(forKey: "originalQueue"),
+                           exists: { library.track($0) != nil }) else { return }
         load(autoplay: false, startAt: defaults.double(forKey: "time"))
     }
 
@@ -244,14 +190,14 @@ final class Player: ObservableObject {
     private func load(autoplay: Bool, startAt: Double = 0) {
         stopDecks()
         isPlaying = false
-        var attempts = queue.count
+        var attempts = line.items.count
         var found: (Track, AVAudioFile)? = nil
-        while attempts > 0, queue.indices.contains(index) {
-            if let opened = openFile(queue[index]) {
+        while attempts > 0, let id = line.current {
+            if let opened = openFile(id) {
                 found = opened
                 break
             }
-            index = (index + 1) % queue.count     // salta archivos dañados o borrados
+            line.skipBroken()     // salta archivos dañados o borrados
             attempts -= 1
         }
         guard let opened = found else {
@@ -319,7 +265,7 @@ final class Player: ObservableObject {
         guard decks[slot].token == token, slot == active, isPlaying, engine.isRunning else { return }
         if sleepAtTrackEnd {
             sleepAtTrackEnd = false
-            if index + 1 < queue.count { index += 1 }
+            line.jump(to: line.index + 1)
             load(autoplay: false)
             return
         }
@@ -380,16 +326,11 @@ final class Player: ObservableObject {
             stopDecks()
             engine.stop()
             isPlaying = false
-            queue = []
-            originalQueue = []
-            index = 0
+            line.clear()
             clear()
         } else {
             finishFade()
-            let playing = current?.id
-            queue.removeAll { ids.contains($0) }
-            originalQueue.removeAll { ids.contains($0) }
-            index = queue.firstIndex { $0 == playing } ?? 0
+            line.remove(ids)
         }
         library.delete(list)
         saveSession()
@@ -433,16 +374,9 @@ final class Player: ObservableObject {
 
     private func startFadeIfNeeded() {
         let remaining = duration - clock.time
-        guard crossfade > 0, repeatMode != .one, !sleepAtTrackEnd, queue.count > 1,
-              duration > crossfade * 2, remaining <= crossfade, remaining > 0.3 else { return }
-        let nextIndex: Int
-        if index + 1 < queue.count {
-            nextIndex = index + 1
-        } else if repeatMode == .all {
-            nextIndex = 0
-        } else {
-            return
-        }
+        guard crossfade > 0, !sleepAtTrackEnd,
+              duration > crossfade * 2, remaining <= crossfade, remaining > 0.3,
+              let nextIndex = line.followingIndex(repeatMode: repeatMode) else { return }
         guard let opened = openFile(queue[nextIndex]) else { return }
         let track = opened.0
         let file = opened.1
@@ -457,7 +391,7 @@ final class Player: ObservableObject {
         fadeStart = Date()
         fadeLength = remaining / max(rate, 0.5)
         active = incoming
-        index = nextIndex
+        line.jump(to: nextIndex)
         show(track, file: file)
         clock.time = 0
         updateNowPlaying()

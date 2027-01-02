@@ -1,3 +1,4 @@
+import RhythMuseCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -64,6 +65,10 @@ struct BackupCard: View {
     }
 
     private func restore(_ url: URL) {
+        guard !library.dataProblem else {
+            message = tr("No se guardó: tus datos no se pudieron leer")
+            return
+        }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         if let bytes = try? Data(contentsOf: url), library.restore(bytes) {

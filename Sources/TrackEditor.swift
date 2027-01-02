@@ -1,4 +1,5 @@
 import PhotosUI
+import RhythMuseCore
 import SwiftUI
 import UniformTypeIdentifiers
 

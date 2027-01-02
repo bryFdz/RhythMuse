@@ -11,6 +11,7 @@ struct RhythMuseApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        Keys.vault.migrate(Keys.names)
         let lib = Library()
         _library = StateObject(wrappedValue: lib)
         _player = StateObject(wrappedValue: Player(library: lib))
@@ -32,7 +33,11 @@ struct RhythMuseApp: App {
                 }
                 .onChange(of: scenePhase) { phase in
                     // Picks up songs and lyrics copied with the Files app while the app was away.
-                    if phase == .active { Task { await library.scan() } }
+                    if phase == .active {
+                        Keys.vault.refresh()
+                        if library.dataProblem { library.retryUserData() }    // the phone may have been locked
+                        Task { await library.scan() }
+                    }
                 }
         }
     }

@@ -1,4 +1,5 @@
 import Foundation
+import RhythMuseCore
 
 // El texto en español es la clave; si falta una traducción se muestra en español.
 enum Language {
@@ -323,6 +324,18 @@ enum Language {
         "Se encontró la letra, pero no se pudo guardar.": ["The lyrics were found but could not be saved.", "A letra foi encontrada, mas não pôde ser salva.", "Paroles trouvées, mais non enregistrées."],
         "Descarga cancelada": ["Download cancelled", "Download cancelado", "Téléchargement annulé"],
         "Letras nuevas: %d de %d. No se pudieron guardar: %d": ["New lyrics: %d of %d. Could not save: %d", "Letras novas: %d de %d. Não salvas: %d", "Nouvelles paroles : %d sur %d. Non enregistrées : %d"],
+        "No se guardó: tus datos no se pudieron leer": ["Not saved: your data could not be read", "Não salvo: não foi possível ler seus dados", "Non enregistré : vos données sont illisibles"],
+        "No se pudieron leer tus favoritos y listas": ["Your favorites and playlists could not be read", "Não foi possível ler seus favoritos e playlists", "Impossible de lire vos favoris et playlists"],
+        "No se pudieron leer tus nodos": ["Your nodes could not be read", "Não foi possível ler seus nós", "Impossible de lire vos nœuds"],
+        "Ábrelos en Ajustes para resolverlo.": ["Open them in Settings to fix it.", "Abra-os em Ajustes para resolver.", "Ouvrez-les dans les Réglages pour corriger."],
+        "El archivo sigue en el teléfono y no se ha modificado.": ["The file is still on the phone and was not changed.", "O arquivo continua no telefone e não foi alterado.", "Le fichier est toujours sur le téléphone, inchangé."],
+        "Reintentar": ["Try again", "Tentar de novo", "Réessayer"],
+        "Exportar archivo": ["Export file", "Exportar arquivo", "Exporter le fichier"],
+        "Usar la última copia buena": ["Use the last good copy", "Usar a última cópia boa", "Utiliser la dernière copie valide"],
+        "Empezar de cero": ["Start over", "Começar do zero", "Repartir de zéro"],
+        "¿Empezar de cero?": ["Start over?", "Começar do zero?", "Repartir de zéro ?"],
+        "El archivo anterior se guarda aparte.": ["The previous file is kept aside.", "O arquivo anterior é guardado à parte.", "L’ancien fichier est conservé à part."],
+        "El llavero no está disponible: las claves quedan sin cifrar.": ["The keychain is not available: keys are stored unencrypted.", "O chaveiro não está disponível: as chaves ficam sem criptografia.", "Le trousseau est indisponible : les clés restent non chiffrées."],
         "Blanco": ["White", "Branco", "Blanc"],
         "Amarillo": ["Yellow", "Amarelo", "Jaune"],
         "Verde": ["Green", "Verde", "Vert"],

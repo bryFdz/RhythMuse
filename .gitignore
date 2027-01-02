@@ -7,3 +7,5 @@ Payload/
 *.zip
 .DS_Store
 xcuserdata/
+.build/
+.swiftpm/

@@ -1,4 +1,5 @@
 import Foundation
+import RhythMuseCore
 
 // Spotify Web API with the user's own app (client credentials). Spotify only allows it to
 // Premium accounts, so without keys the node sends a link to the search inside Spotify.

@@ -1,4 +1,5 @@
 import AVFoundation
+import RhythMuseCore
 import SwiftUI
 
 // Apple's public search: no key, 30-second samples.

@@ -1,18 +1,9 @@
 import AVFoundation
+import RhythMuseCore
 import SwiftUI
 
 // Most played songs and albums from Apple's public feeds (no key needed).
 // Apple publishes lists per country only, so the worldwide one is computed from several of them.
-struct ChartSong: Identifiable, Codable {
-    let id: String
-    let name: String
-    let artistName: String
-    var artworkUrl100: String? = nil
-    var url: String? = nil
-
-    // The same release can have different ids in different stores.
-    var key: String { (name + "|" + artistName).lowercased() }
-}
 
 enum ChartKind: String, CaseIterable {
     case songs, albums

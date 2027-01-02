@@ -1,7 +1,14 @@
 import Foundation
+import RhythMusePersistence
 
-// The user's own keys, typed inside the app and kept only on the phone (never in the repository).
+// The user's own keys, typed inside the app and kept only on the phone (never in the repository),
+// in the keychain.
 enum Keys {
+    static let vault = SecretVault(secure: KeychainStore(service: "cu.bryan.rhythmuse.keys"),
+                                   plain: UserDefaults.standard,
+                                   build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
+    static let names = ["youtubeKey", "telegramApiId", "telegramApiHash", "spotifyClientId", "spotifyClientSecret"]
+
     static var youtube: String { read("youtubeKey") }
     static var apiID: Int { Int(read("telegramApiId")) ?? 0 }
     static var apiHash: String { read("telegramApiHash") }
@@ -12,6 +19,6 @@ enum Keys {
     static var hasSpotify: Bool { !spotifyID.isEmpty && !spotifySecret.isEmpty }
 
     static func read(_ name: String) -> String {
-        (UserDefaults.standard.string(forKey: name) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        vault.value(name)
     }
 }
